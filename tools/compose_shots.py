@@ -27,7 +27,7 @@ for line in open(os.path.join(src, "snapshots.txt"), encoding="utf-8", errors="r
     if len(p) < 7: continue
     stages.setdefault(p[0], []).append((p[1], int(p[2]), int(p[3]), p[6]))
 
-order = ["menubar", "dock", "perf", "calendar", "controlcenter", "banner", "launcher", "settings", "alert", "menu", "intro"]
+order = ["menubar", "dock", "perf", "macchat", "other", "calendar", "controlcenter", "banner", "launcher", "settings", "alert", "menu", "intro"]
 walls = {False: wallpaper(False), True: wallpaper(True)}
 if len(sys.argv) > 3:  # also write the wallpaper the test set as the Windows desktop picture
     walls[False].save(sys.argv[3])

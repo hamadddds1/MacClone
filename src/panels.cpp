@@ -81,6 +81,7 @@ enum : int {
     kCcWifiSettings = 17,
     kCcDisplayMore = 18,
     kCcSoundMore = 19,
+    kCcPlayer = 20,
     kCcNet0 = 100,
 };
 
@@ -92,6 +93,7 @@ bool ControlCenter::Create() { return CreatePanel(L"MacClone.ControlCenter", L"M
 
 void ControlCenter::OnOpen() {
     wifiPage_ = false;
+    media::Refresh();
     st_ = sys::Get();
     vol_ = st_.volume;
     bright_ = sys::Brightness();
@@ -118,7 +120,7 @@ float ControlCenter::PanelH() {
         const size_t n = std::min<size_t>(nets_.size(), 9);
         return 12 + 34 + 8 + (n ? n * 32.0f : 40.0f) + 8 + 36 + 8;
     }
-    return 12 + 136 + 10 + 64 + 10 + 64 + 10 + 56 + 10 + 30 + 6;
+    return 12 + 136 + 10 + 64 + 10 + 64 + 10 + kMusicH + 10 + 30 + 6;
 }
 
 void ControlCenter::Tile(ID2D1DeviceContext* dc, const D2D1_RECT_F& r) {
@@ -264,14 +266,36 @@ void ControlCenter::DrawMain(ID2D1DeviceContext* dc, const D2D1_RECT_F& p) {
     }
     y += 64 + 10;
 
-    // Media keys. Windows doesn't tell other apps what's playing without extra libraries, so
-    // this tile only sends the media keys.
+    // Music: the song Windows reports as playing, with its album art.
     {
-        const D2D1_RECT_F t = D2D1::RectF(p.left, y, p.right, y + 56);
+        const D2D1_RECT_F t = D2D1::RectF(p.left, y, p.right, y + kMusicH);
         Tile(dc, t);
-        Text(dc, mc::T(L"Media", L"Media"), D2D1::RectF(t.left + 14, t.top, t.left + 120, t.bottom), 12.5f, th.text, ui::kLeft,
-             DWRITE_FONT_WEIGHT_SEMI_BOLD);
-        const float cx = t.right - 100, cy = (t.top + t.bottom) / 2;
+        const media::NowPlaying n = media::Current();
+        media::Touch();
+        const D2D1_RECT_F art = D2D1::RectF(t.left + 10, t.top + 10, t.left + 10 + kMusicH - 20, t.bottom - 10);
+        glass::Glass::DrawShadow(dc, art, 9, 6, th.dark ? 0.35f : 0.15f);
+        mediaui::DrawArt(dc, art_, art, 9);
+        const float x0 = art.right + 12;
+        const float ctl = t.right - 100;
+        // The pop-out button opens the floating player.
+        const D2D1_RECT_F pop = D2D1::RectF(t.right - 30, t.top + 6, t.right - 8, t.top + 28);
+        HitArea(kCcPlayer, pop);
+        if (Hover(kCcPlayer)) FillCircle(dc, (pop.left + pop.right) / 2, (pop.top + pop.bottom) / 2, 11, th.hover);
+        {
+            const D2D1_COLOR_F c = App::Get().PlayerOpen() ? th.accent : th.text2;
+            const float cx = (pop.left + pop.right) / 2, cy = (pop.top + pop.bottom) / 2;
+            StrokeRR(dc, D2D1::RectF(cx - 6, cy - 5, cx + 6, cy + 5), 2.5f, c, 1.3f);
+            FillRR(dc, D2D1::RectF(cx + 0.5f, cy + 0.5f, cx + 4.5f, cy + 3.5f), 1, c);
+        }
+        Text(dc, n.has ? (n.title.empty() ? L"Unknown song" : n.title) : mc::T(L"Tidak Ada yang Diputar", L"Not Playing"),
+             D2D1::RectF(x0, t.top + 12, t.right - 34, t.top + 30), 13.0f, th.text, ui::kLeft, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        Text(dc, n.has ? n.artist : mc::T(L"Putar musik di app apa saja", L"Play music in any app"),
+             D2D1::RectF(x0, t.top + 29, t.right - 34, t.top + 46), 11.5f, th.text2);
+        // Bars that dance while music plays, like the Mac's now-playing icon.
+        if (bars_.Step(FrameDt(), FrameTime(), n.playing, false) && n.playing) playing_ = true;
+        else playing_ = n.playing;
+        mediaui::DrawBars(dc, bars_, D2D1::RectF(x0 + 1, t.bottom - 31, x0 + 27, t.bottom - 11), 4, art_.bmp ? art_.tint : th.accent, false);
+        const float cx = ctl, cy = t.bottom - 19;
         const int ids[3] = {kCcPrev, kCcPlay, kCcNext};
         for (int i = 0; i < 3; ++i) {
             const D2D1_RECT_F b = D2D1::RectF(cx + i * 32 - 14, cy - 14, cx + i * 32 + 14, cy + 14);
@@ -280,12 +304,16 @@ void ControlCenter::DrawMain(ID2D1DeviceContext* dc, const D2D1_RECT_F& p) {
             const D2D1_RECT_F g = Inset(b, 7, 7);
             if (i == 0) GNext(dc, g, th.text, true);
             else if (i == 1) {
-                GPlay(dc, D2D1::RectF(g.left - 1, g.top, g.left + 7, g.bottom), th.text);
-                GPause(dc, D2D1::RectF(g.left + 6, g.top, g.right + 1, g.bottom), th.text);
+                if (n.has && n.playing) GPause(dc, Inset(g, 1, 0), th.text);
+                else if (n.has) GPlay(dc, D2D1::RectF(g.left + 1.5f, g.top, g.right + 1.5f, g.bottom), th.text);
+                else {
+                    GPlay(dc, D2D1::RectF(g.left - 1, g.top, g.left + 7, g.bottom), th.text);
+                    GPause(dc, D2D1::RectF(g.left + 6, g.top, g.right + 1, g.bottom), th.text);
+                }
             } else GNext(dc, g, th.text, false);
         }
     }
-    y += 56 + 10;
+    y += kMusicH + 10;
 
     // Footer.
     {
@@ -403,13 +431,17 @@ void ControlCenter::OnClick(int id) {
         st_.muted = !st_.muted;
         return;
     case kCcPrev:
-        sys::Media(sys::MediaKey::Prev);
+        media::Send(media::Command::Prev);
         return;
     case kCcPlay:
-        sys::Media(sys::MediaKey::PlayPause);
+        media::Send(media::Command::PlayPause);
         return;
     case kCcNext:
-        sys::Media(sys::MediaKey::Next);
+        media::Send(media::Command::Next);
+        return;
+    case kCcPlayer:
+        Close();
+        App::Get().TogglePlayer();
         return;
     case kCcDisplayMore:
         Close();

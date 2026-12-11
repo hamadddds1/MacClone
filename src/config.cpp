@@ -100,6 +100,10 @@ void Config::Load() {
     hideWindowsBanners = ReadBool(path, L"Notifications", L"HideWindowsBanners", false);
     modHotCorners = ReadBool(path, L"Modules", L"HotCorners", false);
     modPerfOverlay = ReadBool(path, L"Modules", L"PerformanceOverlay", false);
+    miniPlayer = ReadBool(path, L"Music", L"MiniPlayer", false);
+    playerX = ReadInt(path, L"Music", L"PlayerX", -1);
+    playerY = ReadInt(path, L"Music", L"PlayerY", -1);
+    visualizer = ReadBool(path, L"Music", L"Visualizer", true);
     {
         const wchar_t* keys[4] = {L"TopLeft", L"TopRight", L"BottomLeft", L"BottomRight"};
         const int defs[4] = {1, 2, 3, 4};
@@ -197,6 +201,10 @@ void Config::Save() const {
     WriteBool(path, L"Notifications", L"HideWindowsBanners", hideWindowsBanners);
     WriteBool(path, L"Modules", L"HotCorners", modHotCorners);
     WriteBool(path, L"Modules", L"PerformanceOverlay", modPerfOverlay);
+    WriteBool(path, L"Music", L"MiniPlayer", miniPlayer);
+    WriteInt(path, L"Music", L"PlayerX", playerX);
+    WriteInt(path, L"Music", L"PlayerY", playerY);
+    WriteBool(path, L"Music", L"Visualizer", visualizer);
     {
         const wchar_t* keys[4] = {L"TopLeft", L"TopRight", L"BottomLeft", L"BottomRight"};
         for (int i = 0; i < 4; ++i) WriteInt(path, L"HotCorners", keys[i], hotCorner[i]);

@@ -72,6 +72,11 @@ struct Config {
     int winAnimEffect = 0;       // 0 genie, 1 scale
     std::vector<std::wstring> winAnimExclude; // exe names, lower case
 
+    // Music: the floating player and its place on screen (pixels, -1 = default spot).
+    bool miniPlayer = false;
+    int playerX = -1, playerY = -1;
+    bool visualizer = true;      // the player's bars follow what the speakers play
+
     // Recovery
     bool watchdog = true;        // restart MacClone after a crash
 

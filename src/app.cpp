@@ -3,6 +3,8 @@
 
 #include "apps.h"
 #include "chat.h"
+#include "media.h"
+#include "player.h"
 #include "crash.h"
 #include "dock.h"
 #include "launcher.h"
@@ -190,7 +192,7 @@ struct SelfTest {
 const wchar_t* kSnapStages[] = {L"desktop",        L"controlcenter",  L"calendar",       L"logomenu",       L"appmenu",        L"launcher-search", L"launcher-chrome",
                                 L"launcher-grid",  L"settings-modules", L"settings-look", L"settings-dock",  L"settings-notify", L"settings-winanim",
                                 L"settings-system", L"settings-about", L"banner",        L"alert",          L"intro-hello",
-                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat"};
+                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
 
 const wchar_t* kPhaseNames[6] = {L"Dock: pointer sweeps (magnify)", L"Control Center + calendar open/close",
                                  L"Launcher grid: page slides",     L"Settings: page and module changes",
@@ -369,6 +371,7 @@ bool App::Init(const std::wstring& cmd) {
         g_snap.on = true;
         g_snap.dir = ArgAfter(cmd, L"--snapshot");
         cfg_.firstRunDone = true;
+        media::SetTestSong(true); // so the music tile and player have a song to show
         SetTimer(hwnd_, kTimerSnapshot, 2500, nullptr);
     }
     if (HasArg(cmd, L"--selftest")) {
@@ -486,6 +489,8 @@ void App::ApplyModules() {
     if (wantAnim && !winanim_) winanim_ = std::make_unique<WinAnim>();
     if (winanim_) winanim_->ApplyConfig();
     if (!wantAnim) winanim_.reset();
+    media::SetNotifyWindow(hwnd_);
+    if (cfg_.miniPlayer && !PlayerOpen()) TogglePlayer();
 }
 
 void App::ApplyConfig() {
@@ -670,6 +675,20 @@ void App::OpenChat() {
     chat_->Open();
 }
 
+void App::TogglePlayer() {
+    if (!player_) {
+        player_ = std::make_unique<PlayerWindow>();
+        if (!player_->Create()) {
+            player_.reset();
+            return;
+        }
+    }
+    if (player_->IsOpen()) player_->Close();
+    else player_->Open();
+}
+
+bool App::PlayerOpen() const { return player_ && player_->IsOpen(); }
+
 void App::ShowIntro() {
     if (!intro_) {
         intro_ = std::make_unique<Intro>();
@@ -789,6 +808,7 @@ void App::SelfTestStep() {
     auto& t = g_test;
     switch (t.step++) {
     case 0: {
+        media::Refresh(); // start the media session reader now, so step 12 can report on it
         // 1. Toast payloads as apps send them.
         auto texts = notify::ToastTexts(
             "<toast launch=\"x\"><visual><binding template=\"ToastGeneric\"><text>Rina</text>"
@@ -905,10 +925,26 @@ void App::SelfTestStep() {
         } else {
             t.Check(false, L"MacChat window opens");
         }
+        // 12. Music: the floating player opens with the song, and play/pause flips at once.
+        t.lines.push_back(std::wstring(L"INFO  media sessions: ") +
+                          (media::Available() ? L"Windows reports what is playing" : L"not available on this PC (Wine or old Windows)"));
+        media::SetTestSong(true);
+        if (!PlayerOpen()) TogglePlayer();
+        t.Check(PlayerOpen() && cfg_.miniPlayer, L"floating music player opens and is remembered");
+        const bool was = media::Current().playing;
+        media::Send(media::Command::PlayPause);
+        const bool flipped = media::Current().playing != was;
+        media::Send(media::Command::PlayPause);
+        t.Check(flipped && media::Current().playing == was, L"music: play/pause shows the new state at once");
         SetTimer(hwnd_, kTimerSelfTest, 6500, nullptr);
         break;
     }
     default: {
+        if (PlayerOpen()) {
+            player_->Close();
+            t.Check(!cfg_.miniPlayer, L"closing the music player is remembered");
+        }
+        media::SetTestSong(false);
         if (chat_) {
             const auto st = chat_->LastReplyStats();
             t.Check(st.done && st.textChars > 0, L"MacChat: the reply arrives from the worker thread and finishes (" +
@@ -1133,6 +1169,10 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_MC_TOASTS:
         OnToasts();
+        return 0;
+    case WM_MC_MEDIA:
+        if (cc_) cc_->OnMedia();
+        if (player_) player_->OnMedia();
         return 0;
     case WM_MC_COMMAND:
         switch (w) {
@@ -1596,6 +1636,7 @@ void App::SnapshotStep() {
         if (a->Visible()) a->Show(false);
     if (banner_ && banner_->Visible()) banner_->Show(false);
     if (chat_ && chat_->Visible()) chat_->Show(false);
+    if (PlayerOpen()) player_->Close();
 
     ++g_snap.stage;
     if (g_snap.stage >= static_cast<int>(std::size(kSnapStages))) {
@@ -1659,6 +1700,7 @@ void App::SnapshotStep() {
         if (intro_) intro_->NextStep();
     }
     if (st == L"chat-empty") OpenChat();
+    if ((st == L"player" || st == L"light-player") && !PlayerOpen()) TogglePlayer();
     if (st == L"chat-working" || st == L"chat-done" || st == L"chat-activity" || st == L"light-chat") {
         OpenChat();
         if (chat_)

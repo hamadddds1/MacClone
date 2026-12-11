@@ -2,7 +2,7 @@ name: Build
 
 # Builds MacClone.exe and the installer MacCloneSetup.exe with MinGW-w64 on Linux.
 # Every push and pull request uploads both as a workflow artifact.
-# A tag like v2.3.0 (pushed, or made on the Releases page) also puts the installer on a GitHub release.
+# A tag like v2.4.0 (pushed, or made on the Releases page) also puts the installer on a GitHub release.
 
 on:
   push:

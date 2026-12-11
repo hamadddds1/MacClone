@@ -1,4 +1,4 @@
-# MacClone 2.3.0
+# MacClone 2.4.0
 
 A macOS-inspired desktop shell for Windows 10/11, written in C++ (Direct2D + DirectComposition).
 It replaces the Windows taskbar while it runs and gives it back when it stops.
@@ -6,6 +6,26 @@ It replaces the Windows taskbar while it runs and gives it back when it stops.
 "Mac" and "macOS" are trademarks of Apple Inc. MacClone is an independent project, not made by or
 affiliated with Apple. It uses no Apple icons, fonts, wallpapers or sounds: every icon and glyph is
 drawn in code (src/ui.cpp, src/dock.cpp, res/macclone.ico from tools/make_icons.py).
+
+## What's new in 2.4
+
+- **MacChat** (Help > MacChat): a Mac-style chat window for an AI of your choice. It shows the
+  reply as it happens: thinking, commands with their output, files read, searches, file edits with
+  their diff, and the to-do plan, each as a row that opens and folds, then the answer streaming in
+  with light formatting. A finished reply folds its activity into one "Show all activity" line.
+  Pick the model and the effort (Low, Medium, High, Max), keep several chats, stop a reply, copy
+  an answer. MacChat has no AI built in: see "Connecting MacChat to your API" below. Until then it
+  runs in Demo mode with a recorded reply.
+- **No square corners anywhere.** Every window is now clipped to its rounded panel plus its
+  shadow, and the shadow fades to nothing before that edge, so no dark square shows around menus,
+  panels, alerts, banners, the launcher, Settings or the dock. Clicks on a shadow pass through to
+  the window below.
+- **Music with album art.** The Control Center's music tile shows the song Windows reports as
+  playing (Spotify, browsers, Media Player…), with its album art, artist and controls.
+- **Floating music player**, opened from the button on that tile: album art with rings that ripple
+  out to the beat, bars that follow what the speakers play, a progress bar you can drag to seek,
+  and play, pause, next and back. It stays on top, can be dragged anywhere, and remembers its spot.
+  It only reads the song and listens to the sound while it is open.
 
 ## What's new in 2.3
 
@@ -77,7 +97,9 @@ drawn in code (src/ui.cpp, src/dock.cpp, res/macclone.ico from tools/make_icons.
 | Dock | Done | Smaller dock with its own glass, magnification, pinned + running apps, Downloads folder stack, Trash, drag to reorder, background: none / GIF / built-in animated backgrounds |
 | Hide Windows taskbar | Done | Hidden only while MacClone runs. Restored on quit, crash (watchdog), safe mode, `--restore-taskbar`, uninstall |
 | Menu bar | Done | Logo menu, active app name and menu, Wi-Fi/Ethernet, battery, volume, Control Center, search, English date and clock (12/24 h follows the Windows locale) |
-| Control Center | Done | Wi-Fi, Bluetooth, Network, Do Not Disturb, Dark mode, brightness, volume, media controls |
+| Control Center | Done | Wi-Fi, Bluetooth, Network, Do Not Disturb, Dark mode, brightness, volume, music with album art |
+| Floating music player | Done, not yet run on real Windows | Album art, ripple rings, audio bars, seek, play/pause/next/back; reads Windows' media sessions |
+| MacChat | UI done, no AI built in | Help > MacChat. Demo mode until an API is added in `src/macchat_api.cpp` |
 | Calendar | Done | Opens from the clock |
 | Launcher | Done | Alt+Space (or Ctrl+Space) search for apps, files, web and quick math, plus an apps grid with pages |
 | Intro + preview | Done | First-run intro, live previews of every module |
@@ -89,6 +111,21 @@ drawn in code (src/ui.cpp, src/dock.cpp, res/macclone.ico from tools/make_icons.
 | Window animations (minimise/genie) | Experimental | Minimize and restore only (the open and maximize effects were removed in 2.2). Off by default, warning before turning on, turns off by itself in games and fullscreen. No code injection |
 | Installer / uninstaller | Done | MacCloneSetup.exe, per user, no admin |
 | Perf overlay + benchmark | Done | Settings > System, `--bench`, `--idle-test` |
+
+## Connecting MacChat to your API
+
+MacChat only draws. Everything it needs from an AI goes through four functions in
+`src/macchat_api.h`, and their bodies in `src/macchat_api.cpp` are empty on purpose:
+
+| Function | What to do in it |
+|---|---|
+| `Configured()` | Return `true` once your API is set up. While it returns `false`, MacChat runs in Demo mode. |
+| `Models()` | The models to offer in the model menu, each with its effort levels (for example `low`, `medium`, `high`, `max`). |
+| `Reply(request, emit, stop)` | Called on a worker thread for each message. Send the request to your API and call `emit` for what comes back: `ThinkingDelta`, `TextDelta`, `ToolStart` / `ToolOutput` / `ToolEnd`, `FileEdit` (with a diff), `Todos`, then `Done` (with token counts) or `Error`. Return when the reply ends or `stop` turns true. |
+| `Stop()` | Called when Stop is pressed; cancel the request if your API allows it. |
+
+`request.history` holds the whole chat, `request.model` and `request.effort` what the user picked.
+`src/macchat_demo.cpp` shows every event in use. Rebuild with `./build-mingw.sh` or push to GitHub.
 
 ## Notifications from other apps
 
@@ -166,6 +203,14 @@ installed that you may use, pick it in that menu.
 | Control Center | Bluetooth / Network | Rune / globe (`GBluetooth`, `GGlobe`) |
 | Control Center | Do Not Disturb / Dark mode | Moon / sun (`GMoon`, `GSun`) |
 | Control Center | Media | Play, pause, next, back (`GPlay`, `GPause`, `GNext`) |
+| Control Center | Open the floating player | Small window with a corner tile (drawn in panels.cpp) |
+| Music player / tile | No album art | Music note on a pink-violet gradient (`mediaui::DrawArt`) |
+| Help menu / MacChat | MacChat | Four-pointed sparkle on a blue-violet orb (`GSpark` in chat.cpp) |
+| MacChat | Thinking | Light bulb (`GBulb`) |
+| MacChat | Command / read / create / edit | Terminal, page, page with plus, pencil (`GTerminal`, `GDoc`, `GPencil`) |
+| MacChat | Search / web / other tool | Magnifier, globe, gear (`GSearch`, `GGlobe`, `GGear`) |
+| MacChat | Plan | Bulleted list (`GList`) |
+| MacChat | New chat / copy / send | Square with pencil, two pages, up arrow (`GCompose`, `GCopy`, `GArrowUp`) |
 | Launcher | Files / web / math | Folder outline, globe, calculator (`GFolderLine`, `GGlobe`, `GCalc`) |
 | Settings sidebar | Modules | 2x2 tiles (`GGrid`) |
 | Settings sidebar | Appearance | Half-filled circle (`GAppearance`) |
@@ -187,7 +232,7 @@ installed that you may use, pick it in that menu.
 - Output: `build/MacClone.exe` and `build/MacCloneSetup.exe` (the same program with MacClone.exe embedded).
 - GitHub Actions (`.github/workflows/build.yml`) builds both on every push and pull request on
   Ubuntu 24.04 with MinGW-w64 and uploads them as the run's artifact (with SHA-256 sums). Pushing
-  a tag like `v2.3.0` also creates a release with `MacCloneSetup.exe` attached.
+  a tag like `v2.4.0` also creates a release with `MacCloneSetup.exe` attached.
 
 ## Tests (run in Wine 9 on Linux, software rendering)
 
@@ -197,10 +242,17 @@ MacClone uses DirectComposition flip swap chains and that copy doesn't happen, s
 below are Wine-only, and the 2.1 frame clock and global blur (GPU path) are not exercised here.
 Reports are in `tests/`.
 
-- `--selftest`: 9 of 9 pass (toast text parsing, dock click on the Apps icon opens the launcher,
-  dock click on a pinned app launches it, another app's notification reaches the list and shows a
-  banner). The same test against the 2.0 order of the click code fails both dock checks.
-- Idle 30 s: 0.000 s CPU, 1 wake-up, 0 frames drawn.
+- `--selftest` (2.4.0): 25 of 25 pass. Besides the earlier checks (toast parsing, dock clicks open
+  the launcher and launch a pinned app, notifications, banners, app list and search, menus under
+  their item, rounded icons), MacChat's demo reply holds thinking, 3 tools, an edit, a plan and an
+  answer; a sent message gets its reply through the worker thread; the music player opens, is
+  remembered, and play/pause shows the new state at once. Wine has no media sessions, so the real
+  song reader was not exercised.
+- `--snapshot`: 89 screenshots, including MacChat (empty, working, done, activity open, light) and
+  the music player (dark and light). Corners zoomed 4x on a pink background: every panel, menu,
+  alert, banner, the dock, MacChat and the player are rounded with no square edge.
+- Idle 30 s (2.4.0): 0.000 s CPU, 1 wake-up, 0 frames drawn. MacChat and the music reader cost
+  nothing until opened; the player polls the song once a second and draws only while music plays.
 - Benchmark 40 s, MacClone's own drawing time per frame ("build"): dock magnify 1.25 ms, Control
   Center 0.73 ms, launcher grid 1.25 ms, Settings 4.11 ms, stress 5.82 ms (2.0: 1.17, 0.98, 2.63,
   3.26, 5.33). Wine's software present still dominates there (7 to 33 ms per frame).
@@ -208,7 +260,8 @@ Reports are in `tests/`.
 - Wine has no winsqlite3.dll, so the notification reader reports "not available" there; the query
   was checked against a test database with the same tables.
 
-Not tested on real Windows yet: the vblank frame clock and DirectComposition pacing, the cached
+Not tested on real Windows yet: reading the playing song, album art and the audio bars (Wine has
+no media sessions or loopback audio, so the bars there show a made-up beat), the vblank frame clock and DirectComposition pacing, the cached
 global blur, reading the real notification database, hiding Windows' banners taking effect, Inter
 through DirectWrite on Windows, multiple monitors, Bluetooth and brightness.
 

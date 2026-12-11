@@ -1,0 +1,28 @@
+﻿MacClone self-test: 0 failed
+PASS  toast text: title, body, entities, emoji, attribution left out
+PASS  toast text: CDATA, empty text, line breaks
+PASS  toast text: no <text> gives nothing
+PASS  dock has an Apps icon to click
+PASS  dock click on Apps opens the launcher
+PASS  dock has a pinned app to click (File Explorer)
+PASS  dock click on a pinned app launches it
+PASS  other app's notification reaches the list
+PASS  other app's notification shows a banner
+INFO  notification reader: Not available: Windows' notification reader (winsqlite3) is missing on this PC.
+PASS  toggle knob slides over 20 frames at 60 Hz (first step 8%, overshoot 0%)
+PASS  banners: newest three shown, stacked top to bottom (3 shown)
+PASS  app list keeps real apps and leaves out uninstallers, help, SDK tools, folders and Windows Tools (7-Zip File Manager, Google Chrome, Notepad)
+PASS  search finds Chrome by "chrome", "CHROME", "chorme" and "gc", and 7-Zip by "zip"
+PASS  app menu opens right under its menu bar item (gap 0 px, offset 0 px)
+PASS  square app icons get rounded corners
+PASS  every dock tile shows its own icon (4 of 4)
+PASS  battery level and charger events registered with Windows
+PASS  MacChat demo reply: thinking 1, tools 3, edits 1, plan 1, 520 characters of answer
+PASS  MacChat runs in Demo mode while macchat_api.cpp is empty
+PASS  MacChat: a sent message starts a reply
+INFO  media sessions: not available on this PC (Wine or old Windows)
+PASS  floating music player opens and is remembered
+PASS  music: play/pause shows the new state at once
+PASS  closing the music player is remembered
+PASS  MacChat: the reply arrives from the worker thread and finishes (185 characters)
+PASS  banners leave by themselves after 5 seconds

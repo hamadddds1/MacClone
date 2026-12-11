@@ -1,6 +1,7 @@
 // The panels that hang under the menu bar: Control Center and the calendar with notifications.
 #pragma once
 #include "app.h"
+#include "player.h"
 #include "sysinfo.h"
 
 // A glass popup anchored under the right side of the menu bar. Closes when it loses focus.
@@ -33,6 +34,7 @@ public:
     bool Create();
     void OnStatus();
     void OnNetworks();
+    void OnMedia() { if (IsOpen()) Repaint(); }
 
 protected:
     float PanelW() const override { return 320.0f; }
@@ -42,6 +44,7 @@ protected:
     void OnClick(int id) override;
     void OnSlide(int id, float t, bool done) override;
     void OnWheel(float notches) override;
+    bool ExtraAnimating() override { return IsOpen() && !wifiPage_ && playing_; }
 
 private:
     void DrawMain(ID2D1DeviceContext* dc, const D2D1_RECT_F& p);
@@ -55,6 +58,10 @@ private:
     std::vector<sys::Network> nets_;
     sys::Status st_;
     float bright_ = -1, vol_ = 0.5f;
+    static constexpr float kMusicH = 74.0f;
+    mediaui::ArtImage art_;
+    mediaui::Bars bars_;
+    bool playing_ = false;
     bool dragBright_ = false, dragVol_ = false;
     bool dnd_ = false, dark_ = false;
 };

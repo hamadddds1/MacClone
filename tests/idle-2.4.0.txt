@@ -1,0 +1,5 @@
+﻿MacClone 2.4.0 idle test
+Measured 30.0 s with nothing happening on screen.
+Process CPU time: 0.0000 s (0.000% of one core)
+Main loop wake-ups: 1 (0.033 per second), messages: 1, timer messages: 1, frames drawn: 0
+Memory: 353.5 MB working set, 0.0 MB private
