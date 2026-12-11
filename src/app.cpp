@@ -4134,9 +4134,14 @@ void App::SnapshotStep() {
     // Save what the previous stage shows.
     if (g_snap.stage >= 0) {
         if (!g_snap.list) g_snap.list = _wfopen((g_snap.dir + L"\\snapshots.txt").c_str(), L"w");
+        std::vector<std::wstring> seen; // several windows of one kind get _2, _3 … instead of overwriting each other
         for (Surface* s : Gfx::Get().Surfaces()) {
             if (!s->Visible()) continue;
-            const std::wstring name = std::wstring(kSnapStages[g_snap.stage]) + L"_" + ModuleName(s) + L".png";
+            std::wstring base = std::wstring(kSnapStages[g_snap.stage]) + L"_" + ModuleName(s);
+            const int dup = static_cast<int>(std::count(seen.begin(), seen.end(), base));
+            seen.push_back(base);
+            if (dup > 0) base += L"_" + std::to_wstring(dup + 1);
+            const std::wstring name = base + L".png";
             if (s->SaveFramePng(g_snap.dir + L"\\" + name) && g_snap.list) {
                 RECT r = s->ScreenRect();
                 fwprintf(g_snap.list, L"%ls %ls %d %d %d %d %ls\n", kSnapStages[g_snap.stage], ModuleName(s), r.left, r.top,
@@ -4306,7 +4311,7 @@ void App::SnapshotStep() {
         for (int m : {0, 6 * 60 + 10, 7 * 60 + 30, 12 * 60, 16 * 60 + 30, 18 * 60, 18 * 60 + 40, 20 * 60}) {
             wchar_t name[32];
             swprintf(name, 32, L"\\sky_%02d%02d.png", m / 60, m % 60);
-            shot::SavePng(wall::RenderSky(960, 540, m), g_snap.dir + name);
+            shot::SavePng(wall::RenderSky(1920, 1080, m), g_snap.dir + name);
         }
     }
     if (st == L"clip" && clip_) {

@@ -29,7 +29,7 @@
 
 using Microsoft::WRL::ComPtr;
 
-#define MACCLONE_VERSION L"0.0.0.5"
+#define MACCLONE_VERSION L"0.0.0.6"
 #define MACCLONE_VERSION_NUM 0, 0, 0, 5
 
 // Pixels of one icon, 32-bit BGRA with premultiplied alpha, top-down rows.

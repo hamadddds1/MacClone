@@ -1,129 +1,133 @@
-# MacClone 0.0.0.5
+<div align="center">
 
-A macOS-inspired desktop shell for Windows 10/11, written in C++ (Direct2D + DirectComposition).
-It replaces the Windows taskbar while it runs and gives it back when it stops.
+<img src="docs/screenshots/icon.png" width="96" alt="MacClone icon">
 
-"Mac" and "macOS" are trademarks of Apple Inc. MacClone is an independent project, not made by or
-affiliated with Apple. It uses no Apple icons, fonts, wallpapers or sounds: every icon and glyph is
-drawn in code (src/ui.cpp, src/dock.cpp, res/macclone.ico from tools/make_icons.py).
+# MacClone
 
-## What's new in 0.0.0.5
+**A macOS-inspired desktop for Windows 10 and 11.**
+Dock, menu bar, Control Center, Dynamic Island, Spotlight and more, in one small C++ program.
 
-- **MacClone updates itself.** It looks for a new release 30 seconds after it starts and then every
-  6 hours (Settings > About > Software Update, on by default), or now from the logo menu >
-  **Check for Updates…**. A card slides in at the top right with what's new; **Update Now** downloads
-  the installer, checks its size and SHA-256, installs it and restarts MacClone, each step animated.
-  It waits while a full-screen app or game runs, and **Skip This Version** stops asking for that one.
-- **Releases carry only MacCloneSetup.exe.** The checksum lives in the release notes as a small
-  hidden JSON manifest that the updater reads, so there's no separate MacClone.exe or SHA256SUMS.txt.
-  GitHub still adds its own "Source code" downloads to every release.
-- Settings > About shows the real version.
+[**Download MacCloneSetup.exe**](https://github.com/hamadddds1/MacClone/releases/latest) · Version 0.0.0.6 · Free · No admin needed
 
-## What's new in 0.0.0.4
+<img src="docs/screenshots/hero.jpg" alt="MacClone desktop with the Dynamic Island playing music and Control Center open">
 
-- **MacChat finds opencode wherever it is installed**: on PATH (read fresh, so a new install is
-  found without restarting MacClone), the install script's `~\.opencode\bin`, npm (the real
-  program inside `node_modules`, or the `opencode.cmd` shim), Bun, Scoop, WinGet, Chocolatey, mise,
-  and the desktop app's command-line program. The desktop app's window program is never started by
-  mistake. You can also pick it yourself: model menu > **Choose opencode…**.
-- **MacChat shows why opencode failed**: opencode's own error message, not just "no reply".
-  Stop now also ends anything opencode started, and opencode runs in your user folder.
-- **Copy works on failed replies too**: it copies the error when there is no answer, says
-  "Nothing copied" when there is nothing, and retries when another app holds the clipboard.
-- **Screenshots show MacClone again.** Print Screen (with or without Alt or Win) and Win+Shift+S make
-  MacClone visible to captures for 10 seconds, while the Live glass holds its picture still so it
-  never blurs itself. For screen recorders, Settings > Glass > **Show in screen recordings** makes
-  Live glass blur the wallpaper and keeps MacClone always visible.
+</div>
 
-## What's new in 0.0.0.3
+MacClone replaces the Windows taskbar while it runs and gives it back the moment it stops. It
+draws everything itself with Direct2D and DirectComposition, idles at about 0% CPU, and updates
+itself from this page. Older release notes are in [CHANGELOG.md](CHANGELOG.md).
 
-- **MacChat talks to opencode.** `src/macchat_api.cpp` runs `opencode run --format json` in the
-  project folder and shows its thinking, tool calls (commands, reads, searches, edits) and answer
-  as they stream in. Each chat keeps its own opencode session. Models: DeepSeek Flash, Nemotron
-  Lightning and Big Pickle (opencode's free models). See "MacChat and opencode" below.
+> "Mac" and "macOS" are trademarks of Apple Inc. MacClone is an independent project, not made by
+> or affiliated with Apple. It uses no Apple icons, fonts, wallpapers or sounds: every icon and
+> glyph is drawn in code (src/ui.cpp, src/dock.cpp, res/macclone.ico from tools/make_icons.py).
 
-## What's new in 0.0.0.2 (was 2.4)
+The pictures below come from MacClone's own test build. On your PC the glass blurs whatever is
+behind it, so it looks softer than here.
 
-- **MacChat** (Help > MacChat): a Mac-style chat window for an AI of your choice. It shows the
-  reply as it happens: thinking, commands with their output, files read, searches, file edits with
-  their diff, and the to-do plan, each as a row that opens and folds, then the answer streaming in
-  with light formatting. A finished reply folds its activity into one "Show all activity" line.
-  Pick the model and the effort (Low, Medium, High, Max), keep several chats, stop a reply, copy
-  an answer. MacChat has no AI built in: see "Connecting MacChat to your API" below. Until then it
-  runs in Demo mode with a recorded reply.
-- **No square corners anywhere.** Every window is now clipped to its rounded panel plus its
-  shadow, and the shadow fades to nothing before that edge, so no dark square shows around menus,
-  panels, alerts, banners, the launcher, Settings or the dock. Clicks on a shadow pass through to
-  the window below.
-- **Music with album art.** The Control Center's music tile shows the song Windows reports as
-  playing (Spotify, browsers, Media Player…), with its album art, artist and controls.
-- **Floating music player**, opened from the button on that tile: album art with rings that ripple
-  out to the beat, bars that follow what the speakers play, a progress bar you can drag to seek,
-  and play, pause, next and back. It stays on top, can be dragged anywhere, and remembers its spot.
-  It only reads the song and listens to the sound while it is open.
+## Menu bar and Control Center
 
-## What's new in 2.3
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/control-center.jpg" alt="Control Center"><br><b>Control Center.</b> Wi-Fi, Bluetooth, Focus, Dark Mode, Night Light, Battery Saver, Airplane Mode, display, sound output and music.</td>
+<td width="50%"><img src="docs/screenshots/calendar.jpg" alt="Calendar and notifications"><br><b>Calendar and notifications.</b> Your events from any iCal link, Indonesian holidays, and notifications grouped per app.</td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/bluetooth.jpg" alt="Bluetooth devices"><br><b>Bluetooth.</b> Connect or disconnect headphones in a tap, with an animated card when they join.</td>
+<td><img src="docs/screenshots/focus.jpg" alt="Focus modes"><br><b>Focus.</b> Do Not Disturb, Work, Personal and Sleep, for an hour, until morning or until you turn it off.</td>
+</tr>
+</table>
 
-- **App list works like the Start menu.** The launcher reads the same list Windows' Start menu
-  uses (installed desktop and Store apps, Chrome included) and leaves out uninstallers, help files,
-  web links, SDK tools and folders. Search ignores case, matches word starts and initials, and
-  forgives one typo ("chorme" finds Chrome).
-- **Menus open right under their menu bar item**, with no gap, and grow out of the item they belong to.
-- **Dock icons are Windows' own icons**, loaded at high resolution, with retries if Windows is slow
-  at start-up. Downloads and Trash use Windows' icons too. A missing icon now shows a neutral app
-  icon instead of an empty grey tile.
-- **Rounded everywhere.** Square app icons get rounded corners, and the square frame around the
-  full-screen launcher is gone.
-- **Dark installer and uninstaller**, with switches, gradient buttons and a progress bar, plus a new
-  dark MacClone icon for the app, setup and restore tool.
-- **Smoother animations** for launcher hover and press, menu open and close, and installer buttons.
+The menu bar also shows CPU, memory and network speed, a green or orange dot while an app uses
+your camera or microphone, and other apps' tray icons (Settings > Menu Bar). Its status icons
+animate like the Mac's.
 
-## What's new in 2.2
+## Dynamic Island and music
 
-- **No coloured frame or dim sheet around menus and popups.** Every MacClone window now turns off
-  Windows' own frame: accent border (DWMWA_BORDER_COLOR = none), rounded corners, system
-  backdrop, non-client rendering, and it re-applies that when the window becomes active. Each
-  glass shadow is also kept inside its window, so it can never be cut off into a hard-edged dim
-  rectangle. The bright rim on dark glass (banners) is softer.
-- **No black flash when clicking a dock icon.** The dark "pressed" tint on the icon is gone.
-- **Opening/maximize window effects removed.** They drew a copy of the window over the real one
-  and looked broken. Minimize and restore (genie or scale) stay, still experimental and off by
-  default.
-- **Toggles slide.** The knob rides a spring (about 20 frames at 60 Hz, no first-frame jump) and
-  the colour follows it. A change is applied 0.26 s later, after the knob has finished, because
-  applying rebuilds the theme and other windows. The Control Center buttons, the Settings
-  sidebar highlight and the launcher pages use the same spring.
-- **Panels open smoothly.** Control Center, calendar, menus, launcher, Settings and alerts fade
-  and scale on a GPU spring (DirectComposition). The animation now starts on the window's first
-  presented frame instead of before the window had any content.
-- **Notification banners slide on the GPU.** Each banner is its own small window, drawn once;
-  the compositor slides it in from the right on a spring, glides the stack when one leaves, and
-  slides it out. Nothing is redrawn per frame.
-- **Battery is live.** The menu bar's battery percentage and charger state follow Windows'
-  power events (GUID_BATTERY_PERCENTAGE_REMAINING, GUID_ACDC_POWER_SOURCE, PBT_APMPOWERSTATUSCHANGE),
-  with no polling. The Battery menu updates while it's open.
-- `--selftest` also checks the toggle spring, the banner stack (three shown, newest on top, they
-  leave by themselves) and that the battery events are registered.
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/dynamic-island.jpg" alt="Dynamic Island playing music"><br><b>Dynamic Island.</b> A music pill at the top; hover it for the player.</td>
+<td width="50%"><img src="docs/screenshots/island-device.jpg" alt="Dynamic Island showing AirPods connected"><br><b>Device news.</b> Headphones, the charger and Focus changes show up in the island.</td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/music.jpg" alt="Music popup with app chips"><br><b>Music.</b> Follows the app that plays. With several playing, pick one. Ctrl+Alt+Space plays or pauses anywhere.</td>
+<td><img src="docs/screenshots/widgets.jpg" alt="Desktop widgets"><br><b>Desktop widgets.</b> Clock, calendar, batteries and music, right on the desktop.</td>
+</tr>
+</table>
 
-## What's new in 2.1
+## Find, switch and arrange
 
-- **Dock clicks open apps again.** Releasing the mouse called ReleaseCapture, which sends
-  WM_CAPTURECHANGED straight away; that handler cleared the pressed item before the click was
-  checked, so no click (and no drag-to-reorder) ever finished. Covered by `--selftest`.
-- **Smoother animation.** One frame clock waits for the screen's vertical blank (DXGI
-  WaitForVBlank) and wakes the drawing loop once per refresh; animations are timed from
-  DirectComposition's next-frame time instead of the moment the loop woke up. If vblank isn't
-  usable it falls back to a high-resolution timer. When nothing moves the clock sleeps (0% CPU).
-- **Glass no longer re-blurs while things move.** The screen is blurred once (quarter size, cached
-  per look) and every glass panel just shows its part of that picture. A blur is redone only when
-  what's behind changes. Settings is dragged by MacClone itself (no Windows move loop), so the
-  glass follows the window in the same frame.
-- **Frame-time log.** Turn on Settings > System > Performance overlay; it shows frame pacing
-  (average/max interval, late frames, refresh rate, clock) and writes one line per second to
-  `%APPDATA%\MacClone\logs\frametimes.csv`.
-- **Notifications from every app** (Discord, WhatsApp, browsers, mail…), see below.
-- **Font:** Inter is built in and is the default; Settings > Appearance > Font picks Segoe UI or
-  any installed font.
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/spotlight.jpg" alt="Spotlight converting 10 km to miles"><br><b>Spotlight.</b> Alt+Space finds apps, files and Windows settings, runs commands and converts units.</td>
+<td width="50%"><img src="docs/screenshots/app-switcher.jpg" alt="Mac-style app switcher"><br><b>App switcher.</b> Alt+Tab with big app icons, like the Mac.</td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/stage-manager.jpg" alt="Stage Manager"><br><b>Stage Manager.</b> One app in front, your recent apps in a strip on the left.</td>
+<td><img src="docs/screenshots/quick-look.jpg" alt="Quick Look preview"><br><b>Quick Look.</b> Press Space on a file in File Explorer to preview it.</td>
+</tr>
+</table>
+
+Mission Control (Ctrl+Alt+Up) shows every window side by side. Window tiling snaps to halves,
+quarters, fill and center (Ctrl+Alt+arrows). Hot corners run more than a dozen actions, optionally only
+while a key is held.
+
+## Screenshots and clipboard
+
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/screenshot-markup.jpg" alt="Blurring part of a screenshot"><br><b>Blur parts.</b> Each screenshot slides in at the corner; its pencil lets you blur anything private.</td>
+<td width="50%"><img src="docs/screenshots/clipboard.jpg" alt="Clipboard history"><br><b>Clipboard history.</b> Win+Alt+V shows what you copied lately; pick one to paste. Kept in memory only.</td>
+</tr>
+</table>
+
+Win+Alt+S takes a scrolling screenshot of a long page. Win+Shift+C picks a color anywhere on
+screen and copies its HEX code. Win+Shift+T copies the text in any part of the screen (Live Text).
+
+## MacChat, Settings and updates
+
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/macchat.jpg" alt="MacChat"><br><b>MacChat.</b> Help > MacChat talks to opencode on your PC.</td>
+<td width="50%"><img src="docs/screenshots/settings.jpg" alt="Settings"><br><b>Settings.</b> Theme, accent color (or one taken from your wallpaper), glass, dock, menu bar and more.</td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/update.jpg" alt="Update card"><br><b>Updates itself.</b> A card tells you what's new; one click installs it.</td>
+<td><img src="docs/screenshots/desktop.jpg" alt="Clean desktop with the built-in sky wallpaper"><br><b>Dynamic wallpaper.</b> A built-in sky that follows the clock, or a folder of your own pictures.</td>
+</tr>
+</table>
+
+## Keyboard shortcuts
+
+| Keys | What it does |
+|---|---|
+| Alt+Space (or Ctrl+Space) | Spotlight and the apps grid |
+| Alt+Tab | App switcher |
+| Ctrl+Alt+Up | Mission Control |
+| Ctrl+Alt+Left / Right, Enter, Down | Half the screen, fill, previous size |
+| Space in File Explorer | Quick Look |
+| Win+Alt+V | Clipboard history |
+| Win+Shift+T | Live Text: copy the text in part of the screen |
+| Win+Alt+S | Scrolling screenshot |
+| Win+Shift+C | Color picker |
+| Ctrl+Alt+Space, Ctrl+Alt+comma, Ctrl+Alt+period | Play or pause, previous song, next song |
+| Ctrl+Alt+Shift+M | Emergency stop: quits MacClone and brings the taskbar back |
+
+Each shortcut can be turned off in Settings > Launcher. If another app already uses one, MacClone
+leaves it to that app.
+
+## What's new in 0.0.0.6
+
+- **Dynamic Island.** A music pill at the top of the screen, the player on hover, and news when headphones connect, the charger plugs in or Focus changes.
+- **Bluetooth in Control Center.** Connect and disconnect headphones in a tap, with an animated card when they join.
+- **A simpler music player.** A small popup under the menu bar's music icon replaces the floating player. It follows the app that plays, and Ctrl+Alt+Space plays or pauses anywhere.
+- **A livelier menu bar.** Status icons animate, and it can show CPU, memory and network speed, a camera and microphone dot, other apps' tray icons, and your calendar events.
+- **Spotlight, Mission Control and a Mac-style Alt+Tab.** Find files, settings and unit conversions, see every window at once, and switch with big app icons.
+- **Quick Look, Stage Manager, desktop widgets and window tiling.**
+- **Better screenshots.** A thumbnail slides in after each one, with a pencil to blur parts; Win+Alt+S takes scrolling screenshots and Win+Shift+C copies any color.
+- **Clipboard history and Live Text.** Win+Alt+V shows what you copied; Win+Shift+T copies text from anywhere on screen.
+- **Focus modes and grouped notifications.** Do Not Disturb, Work, Personal and Sleep; notifications stack per app; the dock shows badges.
+- **Dynamic wallpaper and an accent color from your wallpaper.**
+- **Steadier and lighter.** A second monitor works, settings survive a crash, MacClone pauses while the PC is locked, and closed windows give their memory back.
 
 ## What's in it
 
@@ -133,7 +137,7 @@ drawn in code (src/ui.cpp, src/dock.cpp, res/macclone.ico from tools/make_icons.
 | Hide Windows taskbar | Done | Hidden only while MacClone runs. Restored on quit, crash (watchdog), safe mode, `--restore-taskbar`, uninstall |
 | Menu bar | Done | Logo menu, active app name and menu, Wi-Fi/Ethernet, battery, volume, Control Center, search, English date and clock (12/24 h follows the Windows locale) |
 | Control Center | Done | Wi-Fi, Bluetooth, Network, Do Not Disturb, Dark mode, brightness, volume, music with album art |
-| Floating music player | Done, not yet run on real Windows | Album art, ripple rings, audio bars, seek, play/pause/next/back; reads Windows' media sessions |
+| Music | Done, not yet run on real Windows | A popup under the menu bar's music icon and in the Dynamic Island: album art, audio bars, seek, play/pause/next/back; follows the app that plays |
 | MacChat | Works with opencode | Help > MacChat. Needs `opencode.exe` installed; replies come from opencode |
 | Calendar | Done | Opens from the clock |
 | Launcher | Done | Alt+Space (or Ctrl+Space) search for apps, files, web and quick math, plus an apps grid with pages |
