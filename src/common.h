@@ -59,6 +59,7 @@ enum : UINT {
     WM_MC_BT,                      // Bluetooth devices changed (bt.h)
     WM_MC_TRAY,                    // other apps' tray icons changed (tray.h)
     WM_MC_OCR,                     // Live Text finished reading (lParam: ocr::Result*, receiver deletes)
+    WM_MC_SHOT,                    // a new screenshot file (lParam: shot::Ready*, receiver deletes)
 };
 
 // Commands sent between MacClone processes (wParam of WM_MC_COMMAND).

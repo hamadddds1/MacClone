@@ -1104,6 +1104,10 @@ void SettingsWindow::PageLauncher(ID2D1DeviceContext* dc) {
               mc::T(L"Win+Shift+T: tarik kotak di layar, teks di dalamnya langsung tersalin. Juga di Quick Look",
                     L"Win+Shift+T: drag over the screen and the text in it is copied. Also in Quick Look"),
               c.liveText);
+    ToggleRow(dc, kIdW + 31, mc::T(L"Gambar kecil screenshot", L"Screenshot thumbnail"),
+              mc::T(L"Habis screenshot, gambarnya muncul di pojok: klik buat buka, tarik ke app lain, disimpan di Pictures\\Screenshots",
+                    L"After a screenshot its picture shows in the corner: click to open, drag into any app; saved in Pictures\\Screenshots"),
+              c.shotThumb);
     ToggleRow(dc, kIdW + 27, L"Stage Manager",
               mc::T(L"Satu app di tengah, app lain jadi gambar kecil di kiri. Bisa juga dari Control Center",
                     L"One app in the middle, the others as small pictures on the left. Also in Control Center"),

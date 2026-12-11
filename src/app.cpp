@@ -30,6 +30,7 @@
 #include "tile.h"
 #include "ocr.h"
 #include "picker.h"
+#include "shot.h"
 
 #include <dbt.h>
 #include <psapi.h>
@@ -58,6 +59,8 @@ const UINT_PTR kTimerShotHide = 8, kTimerShotThaw = 9;
 const UINT_PTR kTimerUpdate = 10, kTimerUpdateShow = 11;
 // Memory trim: once start-up settles, and a moment after windows give their buffers back.
 const UINT_PTR kTimerTrim = 12;
+const UINT_PTR kTimerShotSave = 13; // no shot file came: save the clipboard picture
+const double kShotKeyWindow = 25.0; // seconds after a screenshot key in which a new clipboard picture counts
 const UINT kTrimAfterStartMs = 45000, kReleaseSoonAfterLockMs = 20000; // panels let go 15 s after closing
 const UINT kUpdateFirstMs = 30000, kUpdateEveryMs = 6 * 3600 * 1000;
 const UINT kShotVisibleMs = 10000, kShotThawMs = 250;
@@ -247,7 +250,7 @@ std::vector<bt::Device> TestDevices() {
 const wchar_t* kSnapStages[] = {L"desktop",        L"controlcenter",  L"calendar",       L"calendar-open",  L"logomenu",       L"appmenu",        L"launcher-search", L"spotlight-settings", L"spotlight-convert", L"launcher-chrome",
                                 L"launcher-grid",  L"settings-modules", L"settings-look", L"settings-dock",  L"settings-notify", L"settings-winanim",
                                 L"settings-system", L"settings-about", L"banner",        L"alert",          L"intro-hello",
-                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"switcher", L"quicklook-image", L"quicklook-text", L"livetext", L"stage", L"widgets", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
+                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"switcher", L"quicklook-image", L"quicklook-text", L"livetext", L"shot-thumb", L"stage", L"widgets", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
 
 const wchar_t* kPhaseNames[6] = {L"Dock: pointer sweeps (magnify)", L"Control Center + calendar open/close",
                                  L"Launcher grid: page slides",     L"Settings: page and module changes",
@@ -506,6 +509,10 @@ void App::Shutdown() {
     switcher_.reset();
     quicklook_.reset();
     picker_.reset();
+    shotWatch_.reset();
+    thumb_.reset();
+    if (clipListen_) RemoveClipboardFormatListener(hwnd_);
+    clipListen_ = false;
     stage_.reset(); // brings back every window it set aside
     widgets_.reset();
     cal_.reset();
@@ -568,6 +575,25 @@ void App::ApplyModules() {
     } else if (!cfg_.quickLook && quicklook_) {
         quicklook_.reset();
     }
+    // Screenshot thumbnail: watch the screenshot folder and the clipboard.
+    if (cfg_.shotThumb) {
+        if (!thumb_) {
+            thumb_ = std::make_unique<ShotThumb>();
+            if (!thumb_->Create()) thumb_.reset();
+        }
+        if (thumb_ && !shotWatch_ && !g_test.on && !g_snap.on) {
+            shotWatch_ = std::make_unique<shot::Watcher>();
+            if (!shotWatch_->Start(shot::Folder(), hwnd_, WM_MC_SHOT)) shotWatch_.reset();
+        }
+        if (thumb_ && !clipListen_ && !g_test.on && !g_snap.on) clipListen_ = AddClipboardFormatListener(hwnd_);
+    } else {
+        shotWatch_.reset();
+        thumb_.reset();
+        if (clipListen_) RemoveClipboardFormatListener(hwnd_);
+        clipListen_ = false;
+        shotPending_ = IconPixels();
+    }
+    if (hwnd_) UpdateCaptureVisibility(); // the screenshot keys are heard while the thumbnail is on
     if (cfg_.stageManager) {
         if (!stage_) {
             stage_ = std::make_unique<StageManager>();
@@ -1370,6 +1396,110 @@ void App::SelfTestStep() {
             }
             t.Check(polite && clip == L"MacClone Live Text \u2713",
                     L"Live Text: reading says why when Windows can't, and read text is copied to the clipboard");
+        }
+
+        // 30. Screenshot thumbnail: Mac-style names, clipboard bitmaps read the right way up, PNGs
+        //     saved and read back, the folder watcher reports new pictures (but not MacClone's own),
+        //     a clipboard picture after a screenshot key is picked up, and the thumbnail leaves by itself.
+        {
+            SYSTEMTIME st = {};
+            st.wYear = 2026, st.wMonth = 12, st.wDay = 9, st.wHour = 7, st.wMinute = 5, st.wSecond = 3;
+            const bool name = shot::FileName(st) == L"Screenshot 2026-12-09 at 07.05.03.png";
+            // A 3x2 bottom-up 24-bit DIB: bottom row blue, top row red.
+            std::vector<uint8_t> dib(sizeof(BITMAPINFOHEADER) + 2 * 12, 0);
+            auto* bh = reinterpret_cast<BITMAPINFOHEADER*>(dib.data());
+            *bh = {sizeof(BITMAPINFOHEADER), 3, 2, 1, 24, BI_RGB};
+            uint8_t* rows = dib.data() + sizeof(BITMAPINFOHEADER);
+            for (int x = 0; x < 3; ++x) rows[x * 3 + 0] = 255, rows[12 + x * 3 + 2] = 255;
+            IconPixels fromDib;
+            const bool dibOk = shot::PixelsFromDib(dib.data(), dib.size(), fromDib) && fromDib.w == 3 && fromDib.h == 2 &&
+                               fromDib.px[2] == 255 && fromDib.px[0] == 0 && fromDib.px[3] == 255 && fromDib.px[12] == 255 &&
+                               fromDib.px[14] == 0 && !shot::PixelsFromDib(dib.data(), 20, fromDib);
+
+            wchar_t tmp[MAX_PATH];
+            GetTempPathW(MAX_PATH, tmp);
+            const std::wstring dir = std::wstring(tmp) + L"mc-shot-test";
+            CreateDirectoryW(dir.c_str(), nullptr);
+            IconPixels pic;
+            pic.w = 64, pic.h = 40;
+            pic.px.resize(64 * 40 * 4);
+            for (int i = 0; i < 64 * 40; ++i) pic.px[i * 4 + 0] = 30, pic.px[i * 4 + 1] = 140, pic.px[i * 4 + 2] = 220, pic.px[i * 4 + 3] = 255;
+            const std::wstring own = dir + L"\\own.png";
+            DeleteFileW(own.c_str());
+            ql::Preview back;
+            const bool png = shot::SavePng(pic, own) && ql::Load(own, 640, back) && back.kind == ql::Preview::Image &&
+                             back.px.w == 64 && back.px.h == 40 && back.px.px[1] == 140;
+            t.Check(name && dibOk && png, L"Screenshots: Mac-style names, clipboard bitmaps read upright, PNGs saved and read back");
+
+            // The watcher: a new picture is reported once it's written; one MacClone saved itself is not.
+            auto waitShot = [&](double secs) {
+                std::wstring got;
+                const double end = mc::Now() + secs;
+                MSG msg;
+                while (got.empty() && mc::Now() < end) {
+                    if (PeekMessageW(&msg, hwnd_, WM_MC_SHOT, WM_MC_SHOT, PM_REMOVE)) {
+                        std::unique_ptr<shot::Ready> r(reinterpret_cast<shot::Ready*>(msg.lParam));
+                        if (!r->px.Empty()) got = r->path;
+                    } else {
+                        Sleep(20);
+                    }
+                }
+                return got;
+            };
+            bool watch = false, skipsOwn = false;
+            {
+                shot::Watcher w;
+                if (w.Start(dir, hwnd_, WM_MC_SHOT)) {
+                    const std::wstring mine = dir + L"\\mine.png", theirs = dir + L"\\theirs.png";
+                    DeleteFileW(mine.c_str());
+                    DeleteFileW(theirs.c_str());
+                    shot::MarkOwn(mine);
+                    shot::SavePng(pic, mine);
+                    skipsOwn = waitShot(1.2).empty();
+                    shot::SavePng(pic, theirs);
+                    watch = !lstrcmpiW(waitShot(4.0).c_str(), theirs.c_str());
+                    DeleteFileW(mine.c_str());
+                    DeleteFileW(theirs.c_str());
+                }
+            }
+            DeleteFileW(own.c_str());
+            RemoveDirectoryW(dir.c_str());
+            t.Check(watch && skipsOwn, L"Screenshots: the folder watcher reports a new picture, not one MacClone saved");
+
+            // A picture copied right after a screenshot key is kept for the thumbnail; one copied
+            // without a key is ignored.
+            bool clip = false, noKey = false, leaves = false;
+            if (thumb_) {
+                auto putDib = [&] {
+                    if (!OpenClipboard(hwnd_)) return false;
+                    EmptyClipboard();
+                    HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, dib.size());
+                    bool ok = false;
+                    if (g) {
+                        memcpy(GlobalLock(g), dib.data(), dib.size());
+                        GlobalUnlock(g);
+                        ok = SetClipboardData(CF_DIB, g) != nullptr;
+                        if (!ok) GlobalFree(g);
+                    }
+                    CloseClipboard();
+                    return ok;
+                };
+                shotKeyAt_ = -1000;
+                shotPending_ = IconPixels();
+                noKey = putDib() && (OnClipboardChanged(), shotPending_.Empty());
+                shotKeyAt_ = mc::Now();
+                clip = putDib() && (OnClipboardChanged(), shotPending_.w == 3 && shotPending_.h == 2);
+                KillTimer(hwnd_, kTimerShotSave);
+                shotPending_ = IconPixels();
+                thumb_->Present(L"", pic);
+                const bool open = thumb_->IsOpen();
+                thumb_->TickForTest(2.0);
+                const bool stays = thumb_->IsOpen();
+                thumb_->TickForTest(6.0);
+                leaves = open && stays && !thumb_->IsOpen();
+                thumb_->Show(false);
+            }
+            t.Check(clip && noKey && leaves, L"Screenshots: a picture copied after a screenshot key shows a thumbnail that slides away after 5 s");
         }
 
         // 28. Window tiling: halves, quarters and fill leave an even margin; Center keeps the size;
@@ -2277,7 +2407,7 @@ void App::UpdateCaptureVisibility() {
     Gfx::Get().SetExcludeFromCapture(live && !shotVisible_);
     // Listen for the screenshot keys only while MacClone hides from captures. Raw input only
     // reports keys (it never delays or changes them) and costs nothing between key presses.
-    const bool want = live;
+    const bool want = live || (cfg_.shotThumb && clipListen_);
     if (want != rawKeys_) {
         RAWINPUTDEVICE d = {};
         d.usUsagePage = 0x01; // generic desktop
@@ -2298,7 +2428,50 @@ void App::OnRawInput(LPARAM l) {
     const bool win = (GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000;
     const bool shift = GetAsyncKeyState(VK_SHIFT) & 0x8000;
     // Print Screen (alone, with Alt, with Win, Win+Alt for the Game Bar) and Win+Shift+S.
-    if (vk == VK_SNAPSHOT || (vk == 'S' && win && shift)) OnScreenshotKey();
+    if (vk == VK_SNAPSHOT || (vk == 'S' && win && shift)) {
+        shotKeyAt_ = mc::Now();
+        OnScreenshotKey();
+    }
+}
+
+void App::OnShotReady(shot::Ready* r) {
+    std::unique_ptr<shot::Ready> own(r);
+    // The tool saved the shot itself: show that file, not the clipboard copy.
+    if (!shotPending_.Empty()) {
+        KillTimer(hwnd_, kTimerShotSave);
+        shotPending_ = IconPixels();
+    }
+    shotKeyAt_ = -1000;
+    if (thumb_ && !game_) thumb_->Present(r->path, r->px);
+}
+
+void App::OnClipboardChanged() {
+    if (!thumb_ || mc::Now() - shotKeyAt_ > kShotKeyWindow) return;
+    IconPixels px;
+    if (!shot::ClipboardImage(hwnd_, px)) return;
+    shotPending_ = std::move(px);
+    shotKeyAt_ = -1000;
+    // Give the screenshot tool a moment to save its own file first (Snipping Tool, Win+Print Screen).
+    SetTimer(hwnd_, kTimerShotSave, 2500, nullptr);
+}
+
+void App::SavePendingShot() {
+    KillTimer(hwnd_, kTimerShotSave);
+    if (shotPending_.Empty() || !thumb_) return;
+    IconPixels px = std::move(shotPending_);
+    shotPending_ = IconPixels();
+    const std::wstring folder = shot::Folder();
+    if (folder.empty()) return;
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    const std::wstring path = shot::FreePath(folder, t);
+    shot::MarkOwn(path);
+    if (!shot::SavePng(px, path)) {
+        mc::Log(L"Screenshot: couldn't save %s", path.c_str());
+        return;
+    }
+    mc::Log(L"Screenshot: saved the clipboard picture as %s", path.c_str());
+    if (!game_) thumb_->Present(path, px);
 }
 
 void App::OnScreenshotKey() {
@@ -2433,6 +2606,12 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
         } else if (w == kHotkeyLiveText && !game_)
             StartLiveText();
         return 0;
+    case WM_MC_SHOT:
+        OnShotReady(reinterpret_cast<shot::Ready*>(l));
+        return 0;
+    case WM_CLIPBOARDUPDATE:
+        OnClipboardChanged();
+        return 0;
     case WM_MC_OCR:
         OnLiveTextRead(reinterpret_cast<ocr::Result*>(l));
         return 0;
@@ -2443,6 +2622,8 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
         if (w == kTimerPeek) {
             KillTimer(hwnd_, kTimerPeek);
             if (cfg_.hideTaskbar) taskbar::KeepHidden();
+        } else if (w == kTimerShotSave) {
+            SavePendingShot();
         } else if (w == kTimerTrim) {
             KillTimer(hwnd_, kTimerTrim);
             // Not while something moves: the pages would only fault back in mid-animation.
@@ -2560,11 +2741,11 @@ static const wchar_t* ModuleName(Surface* s) {
     GetClassNameW(s->Hwnd(), cls, 48);
     // Names are static strings so the overlay's per-module table never allocates per frame.
     static const wchar_t* names[] = {L"dock", L"menubar", L"controlcenter", L"calendar", L"launcher", L"settings", L"menu",
-                                     L"banner", L"alert", L"intro", L"perf", L"macchat", L"widgets", L"picker", L"other"};
+                                     L"banner", L"alert", L"intro", L"perf", L"macchat", L"widgets", L"picker", L"shot", L"other"};
     const wchar_t* classes[] = {L"MacClone.Dock",     L"MacClone.MenuBar", L"MacClone.ControlCenter", L"MacClone.Calendar",
                                 L"MacClone.Launcher", L"MacClone.Settings", L"MacClone.Menu",         L"MacClone.Banner",
                                 L"MacClone.Alert",    L"MacClone.Intro",   L"MacClone.Perf",          L"MacClone.MacChat", L"MacClone.Widgets",
-                                L"MacClone.Picker"};
+                                L"MacClone.Picker",   L"MacClone.ShotThumb"};
     for (size_t i = 0; i < std::size(classes); ++i)
         if (!wcsncmp(cls, classes[i], wcslen(classes[i]))) return names[i];
     return names[std::size(classes)];
@@ -2946,6 +3127,7 @@ void App::SnapshotStep() {
     if (updateCard_ && updateCard_->Visible()) updateCard_->Show(false);
     if (deviceHud_ && deviceHud_->Visible()) deviceHud_->Show(false);
     if (picker_ && picker_->IsOpen()) picker_->Cancel();
+    if (thumb_ && thumb_->Visible()) thumb_->Show(false);
 
     ++g_snap.stage;
     while (!g_snap.only.empty() && g_snap.stage < static_cast<int>(std::size(kSnapStages)) &&
@@ -3041,6 +3223,23 @@ void App::SnapshotStep() {
                              "- Charcoal\n- Corn, 6 ears\n- Lemons\n\t- one for the fish\n\nRemember: the shop closes at 9 on Saturdays.\n");
         if (st == L"quicklook-image") ocr::SetAvailableForTest(true); // shows "Copy Text" even where Windows can't read
         quicklook_->OpenNowForTest(f);
+    }
+    if (st == L"shot-thumb" && thumb_) {
+        // A shot of a desktop with a window on it, as just taken.
+        IconPixels px;
+        px.w = 1280, px.h = 800;
+        px.px.resize(static_cast<size_t>(px.w) * px.h * 4);
+        for (int y = 0; y < px.h; ++y)
+            for (int x = 0; x < px.w; ++x) {
+                uint8_t* q = &px.px[(static_cast<size_t>(y) * px.w + x) * 4];
+                const bool win = x > 220 && x < 1060 && y > 140 && y < 660, bar = win && y < 184;
+                const bool text = win && !bar && x > 270 && x < 900 && ((y - 230) % 44) < 12 && y > 220 && y < 600;
+                q[0] = static_cast<uint8_t>(text ? 60 : bar ? 236 : win ? 252 : 200 - y / 6);
+                q[1] = static_cast<uint8_t>(text ? 60 : bar ? 236 : win ? 252 : 120 + x / 20);
+                q[2] = static_cast<uint8_t>(text ? 64 : bar ? 238 : win ? 252 : 90 + y / 8);
+                q[3] = 255;
+            }
+        thumb_->Present(L"", px);
     }
     if (st == L"livetext") {
         // A frozen "screen" with a page of text, and a drag over part of it.

@@ -15,8 +15,13 @@ class MissionControl;
 class AppSwitcher;
 class QuickLook;
 class ScreenPicker;
+class ShotThumb;
 namespace ocr {
 struct Result;
+}
+namespace shot {
+struct Ready;
+class Watcher;
 }
 class StageManager;
 class DesktopWidgets;
@@ -110,6 +115,8 @@ public:
     void StartLiveText();
     // The frozen-screen picker (made on first use), shared by Live Text, screenshots and the colour picker.
     ScreenPicker* Picker();
+    // The screenshot thumbnail in the corner (null when turned off).
+    ShotThumb* Thumb() { return thumb_.get(); }
     // The music popup, under the menu bar's music icon (or under Control Center).
     void ToggleMusic(bool fromControlCenter);
     bool MusicOpen() const;
@@ -193,6 +200,14 @@ private:
     void OnRawInput(LPARAM l);
     bool shotVisible_ = false;
     bool rawKeys_ = false;
+    // Screenshot thumbnail: a screenshot key starts a short wait for the shot. A file in the
+    // screenshot folder wins; a picture that only reached the clipboard is saved there.
+    void OnShotReady(shot::Ready* r);
+    void OnClipboardChanged();
+    void SavePendingShot();
+    double shotKeyAt_ = -1000;
+    IconPixels shotPending_;
+    bool clipListen_ = false;
     void OnForeground(HWND h);
     void CheckFullscreen();
     void OnLiveTextRead(ocr::Result* r);
@@ -252,6 +267,8 @@ private:
     std::unique_ptr<AppSwitcher> switcher_;
     std::unique_ptr<QuickLook> quicklook_;
     std::unique_ptr<ScreenPicker> picker_;
+    std::unique_ptr<ShotThumb> thumb_;
+    std::unique_ptr<shot::Watcher> shotWatch_;
     std::unique_ptr<StageManager> stage_;
     std::unique_ptr<DesktopWidgets> widgets_;
     std::unique_ptr<SettingsWindow> settings_;
