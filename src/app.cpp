@@ -2,6 +2,7 @@
 #include "notify.h"
 
 #include "apps.h"
+#include "chat.h"
 #include "crash.h"
 #include "dock.h"
 #include "launcher.h"
@@ -189,7 +190,7 @@ struct SelfTest {
 const wchar_t* kSnapStages[] = {L"desktop",        L"controlcenter",  L"calendar",       L"logomenu",       L"appmenu",        L"launcher-search", L"launcher-chrome",
                                 L"launcher-grid",  L"settings-modules", L"settings-look", L"settings-dock",  L"settings-notify", L"settings-winanim",
                                 L"settings-system", L"settings-about", L"banner",        L"alert",          L"intro-hello",
-                                L"intro-tips",     L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings"};
+                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat"};
 
 const wchar_t* kPhaseNames[6] = {L"Dock: pointer sweeps (magnify)", L"Control Center + calendar open/close",
                                  L"Launcher grid: page slides",     L"Settings: page and module changes",
@@ -658,6 +659,17 @@ void App::OpenSettings(int page) {
     settings_->Open(page);
 }
 
+void App::OpenChat() {
+    if (!chat_) {
+        chat_ = std::make_unique<ChatWindow>();
+        if (!chat_->Create()) {
+            chat_.reset();
+            return;
+        }
+    }
+    chat_->Open();
+}
+
 void App::ShowIntro() {
     if (!intro_) {
         intro_ = std::make_unique<Intro>();
@@ -877,10 +889,32 @@ void App::SelfTestStep() {
         // 10. Battery: a power event from Windows is handled (Wine reports no battery, so nothing changes).
         SendMessageW(hwnd_, WM_POWERBROADCAST, PBT_APMPOWERSTATUSCHANGE, 0);
         t.Check(batteryNotify_ != nullptr && sourceNotify_ != nullptr, L"battery level and charger events registered with Windows");
+        // 11. MacChat: the demo reply shows every kind of activity, and a sent message gets a reply
+        // through the worker thread.
+        OpenChat();
+        if (chat_) {
+            chat_->TestReplay(L"Find why my windows show square corners", -1, false);
+            const auto st = chat_->LastReplyStats();
+            t.Check(st.thinking >= 1 && st.tools >= 3 && st.edits >= 1 && st.todos == 1 && st.textChars > 200 && st.done,
+                    L"MacChat demo reply: thinking " + std::to_wstring(st.thinking) + L", tools " + std::to_wstring(st.tools) +
+                        L", edits " + std::to_wstring(st.edits) + L", plan " + std::to_wstring(st.todos) + L", " +
+                        std::to_wstring(st.textChars) + L" characters of answer");
+            t.Check(chat_->Demo(), L"MacChat runs in Demo mode while macchat_api.cpp is empty");
+            chat_->TestSend(L"Hi");
+            t.Check(chat_->LastReplyStats().streaming, L"MacChat: a sent message starts a reply");
+        } else {
+            t.Check(false, L"MacChat window opens");
+        }
         SetTimer(hwnd_, kTimerSelfTest, 6500, nullptr);
         break;
     }
     default: {
+        if (chat_) {
+            const auto st = chat_->LastReplyStats();
+            t.Check(st.done && st.textChars > 0, L"MacChat: the reply arrives from the worker thread and finishes (" +
+                                                    std::to_wstring(st.textChars) + L" characters)");
+            chat_->Close();
+        }
         KillTimer(hwnd_, kTimerSelfTest);
         t.Check(banner_ && !banner_->Visible(), L"banners leave by themselves after 5 seconds");
         if (!t.reportPath.empty()) {
@@ -1181,13 +1215,13 @@ static const wchar_t* ModuleName(Surface* s) {
     GetClassNameW(s->Hwnd(), cls, 48);
     // Names are static strings so the overlay's per-module table never allocates per frame.
     static const wchar_t* names[] = {L"dock", L"menubar", L"controlcenter", L"calendar", L"launcher", L"settings", L"menu",
-                                     L"banner", L"alert", L"intro", L"perf", L"other"};
+                                     L"banner", L"alert", L"intro", L"perf", L"macchat", L"other"};
     const wchar_t* classes[] = {L"MacClone.Dock",     L"MacClone.MenuBar", L"MacClone.ControlCenter", L"MacClone.Calendar",
                                 L"MacClone.Launcher", L"MacClone.Settings", L"MacClone.Menu",         L"MacClone.Banner",
-                                L"MacClone.Alert",    L"MacClone.Intro",   L"MacClone.Perf"};
+                                L"MacClone.Alert",    L"MacClone.Intro",   L"MacClone.Perf",          L"MacClone.MacChat"};
     for (size_t i = 0; i < std::size(classes); ++i)
         if (!wcsncmp(cls, classes[i], wcslen(classes[i]))) return names[i];
-    return names[11];
+    return names[std::size(classes)];
 }
 
 void App::Loop() {
@@ -1561,6 +1595,7 @@ void App::SnapshotStep() {
     for (auto& a : alerts_)
         if (a->Visible()) a->Show(false);
     if (banner_ && banner_->Visible()) banner_->Show(false);
+    if (chat_ && chat_->Visible()) chat_->Show(false);
 
     ++g_snap.stage;
     if (g_snap.stage >= static_cast<int>(std::size(kSnapStages))) {
@@ -1622,6 +1657,13 @@ void App::SnapshotStep() {
     if (st == L"intro-tips") {
         ShowIntro();
         if (intro_) intro_->NextStep();
+    }
+    if (st == L"chat-empty") OpenChat();
+    if (st == L"chat-working" || st == L"chat-done" || st == L"chat-activity" || st == L"light-chat") {
+        OpenChat();
+        if (chat_)
+            chat_->TestReplay(L"My MacClone windows show dark square corners around the rounded edges. Can you find why and fix it?",
+                              st == L"chat-working" ? -2 : -1, st == L"chat-activity");
     }
     if (st == L"perf") {
         cfg_.modPerfOverlay = true;

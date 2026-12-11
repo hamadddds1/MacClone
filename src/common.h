@@ -53,6 +53,8 @@ enum : UINT {
     WM_MC_NETWORKS,                // wifi scan finished
     WM_MC_DOCKBG,                  // the dock background GIF finished decoding
     WM_MC_TOASTS,                  // other apps posted Windows notifications
+    WM_MC_CHAT,                    // MacChat: the reply sent new events
+    WM_MC_MEDIA,                   // the playing song, its art or its state changed
 };
 
 // Commands sent between MacClone processes (wParam of WM_MC_COMMAND).

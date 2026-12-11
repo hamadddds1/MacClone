@@ -1,6 +1,7 @@
 #include "menubar.h"
 
 #include "apps.h"
+#include "settings.h"
 
 #include <thread>
 
@@ -530,6 +531,8 @@ std::vector<MenuItem> MenuBar::GenericMenu(int which) {
     }
     case 4:
         m.push_back(MenuItem::Act(mc::T(L"Bantuan ", L"") + appName_ + mc::T(L"", L" Help"), key({VK_F1}), L"F1"));
+        m.push_back(MenuItem::Act(L"MacChat", [] { App::Get().OpenChat(); }));
+        m.push_back(MenuItem::Sep());
         m.push_back(MenuItem::Act(mc::T(L"Pintasan Keyboard MacClone", L"MacClone Keyboard Shortcuts"), [] {
             App::Get().ShowAlert(mc::T(L"Pintasan MacClone", L"MacClone shortcuts"),
                                  mc::T(L"Alt+Spasi: cari app dan file\nCtrl+Alt+Shift+M: berhenti darurat, taskbar Windows langsung balik",
@@ -550,7 +553,7 @@ void MenuBar::OpenLogoMenu() {
             });
         };
     };
-    m.push_back(MenuItem::Act(mc::T(L"Tentang MacClone", L"About MacClone"), [] { App::Get().OpenSettings(7); }));
+    m.push_back(MenuItem::Act(mc::T(L"Tentang MacClone", L"About MacClone"), [] { App::Get().OpenSettings(SettingsWindow::kAbout); }));
     m.push_back(MenuItem::Sep());
     m.push_back(MenuItem::Act(mc::T(L"Pengaturan Windows…", L"Windows Settings…"), [] { sys::OpenSettingsPage(L"ms-settings:"); }));
     m.push_back(MenuItem::Act(mc::T(L"Pengaturan MacClone…", L"MacClone Settings…"), [] { App::Get().OpenSettings(); }));

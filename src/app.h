@@ -12,6 +12,7 @@ class ControlCenter;
 class CalendarPanel;
 class Launcher;
 class SettingsWindow;
+class ChatWindow;
 class Intro;
 class Banner;
 class Alert;
@@ -71,6 +72,8 @@ public:
     void ToggleCalendar();
     void ToggleLauncher(bool appsGrid = false);
     void OpenSettings(int page = -1);
+    void OpenChat();
+    ChatWindow* Chat() { return chat_.get(); }
     void ShowIntro();
     void CloseTransientPanels(Surface* except = nullptr);
     void Notify(const std::wstring& title, const std::wstring& body);
@@ -163,6 +166,7 @@ private:
     std::unique_ptr<CalendarPanel> cal_;
     std::unique_ptr<Launcher> launcher_;
     std::unique_ptr<SettingsWindow> settings_;
+    std::unique_ptr<ChatWindow> chat_;
     std::unique_ptr<Intro> intro_;
     std::unique_ptr<Banner> banner_;
     std::vector<std::unique_ptr<Alert>> alerts_;
