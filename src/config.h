@@ -29,6 +29,10 @@ struct Config {
     int hotCorner[4] = {1, 2, 3, 4}; // top-left, top-right, bottom-left, bottom-right; see HotCornerAction
     // Glass
     int glass = 0;               // 0 live blur of what is behind, 1 wallpaper blur, 2 solid
+    // Live glass keeps MacClone out of screen captures (or it would blur itself). Screenshot keys
+    // show it for a moment anyway; with this on, screen recorders see it too (Live glass then
+    // blurs the wallpaper).
+    bool showInRecordings = false;
     int blur = 28;               // blur strength (DIPs)
     int tint = 45;               // how strongly the glass is tinted, 0..100
 
@@ -74,6 +78,8 @@ struct Config {
 
     // Music: the floating player and its place on screen (pixels, -1 = default spot).
     bool miniPlayer = false;
+    // MacChat: the opencode program picked with "Choose opencode…" (empty: MacChat looks for it).
+    std::wstring chatOpencode;
     int playerX = -1, playerY = -1;
     bool visualizer = true;      // the player's bars follow what the speakers play
 

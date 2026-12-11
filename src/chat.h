@@ -92,6 +92,7 @@ public:
         Sp actS;
         int inTok = 0, outTok = 0;
         double copiedAt = -10;
+        bool copyOk = false;
         std::wstring model, effort;
     };
     struct Session {
@@ -121,8 +122,10 @@ private:
     void Apply(Session& s, Turn& t, const macchat::Event& e);
     void Finish(Turn& t, bool stopped, bool failed);
     void OpenModelMenu();
-    void CopyText(const std::wstring& s);
+    void ChooseBackend();
+    bool CopyText(const std::wstring& s);
     std::wstring FinalText(const Turn& t) const;
+    std::wstring CopyableText(const Turn& t) const;
     Session& Cur() { return *sessions_[cur_]; }
     const macchat::ModelInfo* Model(const Session& s) const;
 

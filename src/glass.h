@@ -65,6 +65,12 @@ public:
 
     uint64_t Version() const { return version_; }
 
+    // While frozen, the live picture behind the glass stays as it was (used while MacClone is
+    // briefly visible to a screenshot, so the glass never blurs a picture of MacClone itself).
+    // Unfreezing takes a fresh copy of the whole screen.
+    void SetFrozen(bool frozen);
+    bool Frozen() const { return frozen_; }
+
     // Draws a glass rounded rectangle. rect is in the surface's pixels; origin is the surface's
     // top-left corner on screen.
     void Draw(ID2D1DeviceContext* dc, Cache& cache, const D2D1_RECT_F& rect, POINT origin, const Style& s);
@@ -101,6 +107,9 @@ private:
     std::atomic<bool> stop_{false};
     std::atomic<bool> failed_{false};
     std::atomic<bool> posted_{false};
+    std::atomic<bool> forceFull_{false};
+    std::atomic<bool> awaitingFull_{false}; // after a freeze: wait for a whole new copy of the screen
+    bool frozen_ = false;
     std::atomic<uint64_t> frames_{0};
     std::atomic<HANDLE> sharedHandle_{nullptr};
     HANDLE wake_ = nullptr;

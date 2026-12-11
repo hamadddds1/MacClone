@@ -193,8 +193,22 @@ bool Glass::EnsureSource() {
     return true;
 }
 
+void Glass::SetFrozen(bool frozen) {
+    if (frozen_ == frozen) return;
+    frozen_ = frozen;
+    if (!frozen) {
+        // What was copied while frozen may show MacClone: start the mirror over.
+        if (mode_ == kLive) {
+            awaitingFull_ = true;
+            forceFull_ = true;
+        }
+        if (wake_) SetEvent(wake_);
+    }
+}
+
 bool Glass::OnCaptureMessage() {
     posted_ = false;
+    if (mode_ == kLive && haveFrame_ && (frozen_ || awaitingFull_)) return false;
     if (failed_ && mode_ == kLive) {
         mc::Log(L"Glass: live capture is not available; using the wallpaper");
         if (thread_.joinable()) {
@@ -346,6 +360,7 @@ void Glass::CaptureThread() {
             continue;
         }
 
+        if (forceFull_.exchange(false)) fullCopy = true;
         if (info.LastPresentTime.QuadPart != 0 || fullCopy) {
             std::vector<RECT> dirty;
             if (!fullCopy && info.TotalMetadataBufferSize > 0) {
@@ -387,6 +402,7 @@ void Glass::CaptureThread() {
                 }
                 mutex->ReleaseSync(0);
                 ++frames_;
+                if (fullCopy) awaitingFull_ = false;
                 fullCopy = false;
                 if ((touches || frames_ == 1) && !posted_.exchange(true)) PostMessageW(notify_, WM_MC_GLASS, 0, 0);
             }

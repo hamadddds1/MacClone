@@ -1,4 +1,4 @@
-# MacClone 0.0.0.3
+# MacClone 0.0.0.4
 
 A macOS-inspired desktop shell for Windows 10/11, written in C++ (Direct2D + DirectComposition).
 It replaces the Windows taskbar while it runs and gives it back when it stops.
@@ -6,6 +6,22 @@ It replaces the Windows taskbar while it runs and gives it back when it stops.
 "Mac" and "macOS" are trademarks of Apple Inc. MacClone is an independent project, not made by or
 affiliated with Apple. It uses no Apple icons, fonts, wallpapers or sounds: every icon and glyph is
 drawn in code (src/ui.cpp, src/dock.cpp, res/macclone.ico from tools/make_icons.py).
+
+## What's new in 0.0.0.4
+
+- **MacChat finds opencode wherever it is installed**: on PATH (read fresh, so a new install is
+  found without restarting MacClone), the install script's `~\.opencode\bin`, npm (the real
+  program inside `node_modules`, or the `opencode.cmd` shim), Bun, Scoop, WinGet, Chocolatey, mise,
+  and the desktop app's command-line program. The desktop app's window program is never started by
+  mistake. You can also pick it yourself: model menu > **Choose opencode…**.
+- **MacChat shows why opencode failed**: opencode's own error message, not just "no reply".
+  Stop now also ends anything opencode started, and opencode runs in your user folder.
+- **Copy works on failed replies too**: it copies the error when there is no answer, says
+  "Nothing copied" when there is nothing, and retries when another app holds the clipboard.
+- **Screenshots show MacClone again.** Print Screen (with or without Alt or Win) and Win+Shift+S make
+  MacClone visible to captures for 10 seconds, while the Live glass holds its picture still so it
+  never blurs itself. For screen recorders, Settings > Glass > **Show in screen recordings** makes
+  Live glass blur the wallpaper and keeps MacClone always visible.
 
 ## What's new in 0.0.0.3
 
@@ -127,10 +143,14 @@ JSON events into MacChat's activity rows and answer. Stop ends the opencode proc
 
 | Setting (environment variable) | Default |
 |---|---|
-| `MACCHAT_OPENCODE` | `opencode.exe` found on PATH |
-| `MACCHAT_PROJECT_DIR` | MacClone's current folder |
+| `MACCHAT_OPENCODE` | Found by itself (see below), or picked with model menu > Choose opencode… |
+| `MACCHAT_PROJECT_DIR` | Your user folder |
+| `MACCHAT_OPENCODE_ARGS` | Nothing; extra arguments for `opencode run`, such as `--agent build` |
 
-If `opencode.exe` can't be found, the reply shows an error card saying so.
+MacChat looks for opencode on PATH (read fresh from the registry), then in `~\.opencode\bin`,
+`~\.bun\bin`, Scoop shims, `%APPDATA%\npm` (and the real `opencode.exe` inside its
+`node_modules`), WinGet links, Chocolatey, mise and opencode folders in Program Files and AppData.
+Only console programs count. If none is found, the reply's error card lists where it looked.
 
 ## How MacChat's API works
 

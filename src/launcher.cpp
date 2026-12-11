@@ -118,7 +118,10 @@ bool Evaluate(const std::wstring& q, std::wstring& out) {
 }
 
 void CopyText(HWND owner, const std::wstring& s) {
-    if (!OpenClipboard(owner)) return;
+    // Another app may hold the clipboard for a moment: try a few times.
+    bool open = false;
+    for (int i = 0; i < 10 && !(open = OpenClipboard(owner)); ++i) Sleep(15);
+    if (!open) return;
     EmptyClipboard();
     const size_t bytes = (s.size() + 1) * sizeof(wchar_t);
     HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, bytes);

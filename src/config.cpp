@@ -101,6 +101,7 @@ void Config::Load() {
     modHotCorners = ReadBool(path, L"Modules", L"HotCorners", false);
     modPerfOverlay = ReadBool(path, L"Modules", L"PerformanceOverlay", false);
     miniPlayer = ReadBool(path, L"Music", L"MiniPlayer", false);
+    chatOpencode = ReadStr(path, L"MacChat", L"Opencode", L"");
     playerX = ReadInt(path, L"Music", L"PlayerX", -1);
     playerY = ReadInt(path, L"Music", L"PlayerY", -1);
     visualizer = ReadBool(path, L"Music", L"Visualizer", true);
@@ -110,6 +111,7 @@ void Config::Load() {
         for (int i = 0; i < 4; ++i) hotCorner[i] = Clampi(ReadInt(path, L"HotCorners", keys[i], defs[i]), 0, 7);
     }
     glass = Clampi(ReadInt(path, L"Glass", L"Mode", 0), 0, 2);
+    showInRecordings = ReadBool(path, L"Glass", L"ShowInRecordings", false);
     blur = Clampi(ReadInt(path, L"Glass", L"Blur", 28), 4, 60);
     tint = Clampi(ReadInt(path, L"Glass", L"Tint", 45), 0, 100);
 
@@ -202,6 +204,7 @@ void Config::Save() const {
     WriteBool(path, L"Modules", L"HotCorners", modHotCorners);
     WriteBool(path, L"Modules", L"PerformanceOverlay", modPerfOverlay);
     WriteBool(path, L"Music", L"MiniPlayer", miniPlayer);
+    WriteStr(path, L"MacChat", L"Opencode", chatOpencode);
     WriteInt(path, L"Music", L"PlayerX", playerX);
     WriteInt(path, L"Music", L"PlayerY", playerY);
     WriteBool(path, L"Music", L"Visualizer", visualizer);
@@ -210,6 +213,7 @@ void Config::Save() const {
         for (int i = 0; i < 4; ++i) WriteInt(path, L"HotCorners", keys[i], hotCorner[i]);
     }
     WriteInt(path, L"Glass", L"Mode", glass);
+    WriteBool(path, L"Glass", L"ShowInRecordings", showInRecordings);
     WriteInt(path, L"Glass", L"Blur", blur);
     WriteInt(path, L"Glass", L"Tint", tint);
 

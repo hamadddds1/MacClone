@@ -878,10 +878,13 @@ void SettingsWindow::PageLook(ID2D1DeviceContext* dc) {
     Heading(dc, mc::T(L"Kaca", L"Glass"));
     ChoiceRow(dc, kIdW + 20, mc::T(L"Jenis kaca", L"Glass type"),
               {mc::T(L"Live", L"Live"), mc::T(L"Wallpaper", L"Wallpaper"), mc::T(L"Solid", L"Solid")}, c.glass);
-    Note(dc, mc::T(L"Live: blur dari apa pun di belakangnya (MacClone jadi tidak ikut terekam di screenshot). Wallpaper: blur dari "
+    Note(dc, mc::T(L"Live: blur dari apa pun di belakangnya (Print Screen dan Win+Shift+S tetap memotret MacClone). Wallpaper: blur dari "
                    L"wallpaper saja, paling ringan. Solid: tanpa blur.",
-                   L"Live: blurs whatever is behind (MacClone then doesn't show in screenshots). Wallpaper: blurs only the wallpaper, "
+                   L"Live: blurs whatever is behind (Print Screen and Win+Shift+S still capture MacClone). Wallpaper: blurs only the wallpaper, "
                    L"the lightest. Solid: no blur."));
+    if (c.glass == 0)
+        ToggleRow(dc, kIdW + 21, mc::T(L"Tampil di rekaman layar", L"Show in screen recordings"),
+                  mc::T(L"Live lalu memakai blur wallpaper", L"Live glass then blurs the wallpaper"), c.showInRecordings);
     SliderRow(dc, kIdW + 30, mc::T(L"Kekuatan blur", L"Blur strength"), c.blur, 4, 60);
     SliderRow(dc, kIdW + 31, mc::T(L"Warna kaca", L"Glass tint"), c.tint, 0, 100, L"%");
     Heading(dc, mc::T(L"Gerak", L"Motion"));

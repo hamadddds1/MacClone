@@ -31,6 +31,10 @@ namespace {
 const wchar_t kShellClass[] = L"MacClone.Shell";
 const int kHotkeyLauncher = 1;
 const UINT_PTR kTimerPeek = 1, kTimerBench = 2, kTimerIdleTest = 3, kTimerStartBench = 4, kTimerSnapshot = 6, kTimerSelfTest = 7;
+// After a screenshot key: how long captures see MacClone, then how long until the live glass
+// takes a new picture (so it never blurs a picture of MacClone itself).
+const UINT_PTR kTimerShotHide = 8, kTimerShotThaw = 9;
+const UINT kShotVisibleMs = 10000, kShotThawMs = 250;
 const UINT kMsgRestoreDone = WM_APP + 91;
 const GUID kPowerSaving = {0xe00958c0, 0xc213, 0x4ace, {0xac, 0x77, 0xfe, 0xcc, 0xed, 0x2e, 0xee, 0xa5}}; // GUID_POWER_SAVING_STATUS
 const GUID kBatteryPercent = {0xa7ad8041, 0xb45a, 0x4cae, {0x87, 0xa3, 0xee, 0xcb, 0xb4, 0x68, 0xa9, 0xe1}}; // GUID_BATTERY_PERCENTAGE_REMAINING
@@ -326,8 +330,8 @@ bool App::Init(const std::wstring& cmd) {
         return true;
     }
 
-    glass::Glass::Get().Start(hwnd_, cfg_.glass);
-    Gfx::Get().SetExcludeFromCapture(cfg_.glass == glass::kLive);
+    glass::Glass::Get().Start(hwnd_, EffectiveGlass());
+    UpdateCaptureVisibility();
     sys::Start(hwnd_);
     taskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
     shellHookMsg_ = RegisterWindowMessageW(L"SHELLHOOK");
@@ -498,11 +502,11 @@ void App::ApplyConfig() {
     ui::SetAccent(cfg_.accent);
     ui::SetFontFamily(cfg_.uiFont);
     UpdateTheme();
-    if (glass::Glass::Get().Requested() != cfg_.glass) {
+    if (glass::Glass::Get().Requested() != EffectiveGlass()) {
         glass::Glass::Get().Stop();
-        glass::Glass::Get().Start(hwnd_, cfg_.glass);
+        glass::Glass::Get().Start(hwnd_, EffectiveGlass());
     }
-    Gfx::Get().SetExcludeFromCapture(cfg_.glass == glass::kLive);
+    UpdateCaptureVisibility();
     ApplyModules();
     if (dock_) {
         dock_->Relayout();
@@ -1102,6 +1106,56 @@ void App::CheckFullscreen() {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Screen captures
+
+int App::EffectiveGlass() const {
+    return cfg_.glass == glass::kLive && cfg_.showInRecordings ? glass::kWallpaper : cfg_.glass;
+}
+
+bool App::VisibleToCapture() const { return !Gfx::Get().ExcludingFromCapture(); }
+
+// Live glass copies the screen, so MacClone keeps itself out of screen captures (it would blur
+// itself otherwise). Screenshot keys make it visible for a moment; see OnScreenshotKey.
+void App::UpdateCaptureVisibility() {
+    const bool live = glass::Glass::Get().Mode() == glass::kLive;
+    Gfx::Get().SetExcludeFromCapture(live && !shotVisible_);
+    // Listen for the screenshot keys only while MacClone hides from captures. Raw input only
+    // reports keys (it never delays or changes them) and costs nothing between key presses.
+    const bool want = live;
+    if (want != rawKeys_) {
+        RAWINPUTDEVICE d = {};
+        d.usUsagePage = 0x01; // generic desktop
+        d.usUsage = 0x06;     // keyboard
+        d.dwFlags = want ? RIDEV_INPUTSINK : RIDEV_REMOVE;
+        d.hwndTarget = want ? hwnd_ : nullptr;
+        if (RegisterRawInputDevices(&d, 1, sizeof(d)) || !want) rawKeys_ = want;
+    }
+}
+
+void App::OnRawInput(LPARAM l) {
+    RAWINPUT ri = {};
+    UINT size = sizeof(ri);
+    if (GetRawInputData(reinterpret_cast<HRAWINPUT>(l), RID_INPUT, &ri, &size, sizeof(RAWINPUTHEADER)) == static_cast<UINT>(-1))
+        return;
+    if (ri.header.dwType != RIM_TYPEKEYBOARD || (ri.data.keyboard.Flags & RI_KEY_BREAK)) return;
+    const USHORT vk = ri.data.keyboard.VKey;
+    const bool win = (GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000;
+    const bool shift = GetAsyncKeyState(VK_SHIFT) & 0x8000;
+    // Print Screen (alone, with Alt, with Win, Win+Alt for the Game Bar) and Win+Shift+S.
+    if (vk == VK_SNAPSHOT || (vk == 'S' && win && shift)) OnScreenshotKey();
+}
+
+void App::OnScreenshotKey() {
+    if (glass::Glass::Get().Mode() != glass::kLive) return; // already visible to captures
+    glass::Glass::Get().SetFrozen(true); // first, so the glass never copies a picture of MacClone
+    KillTimer(hwnd_, kTimerShotThaw);
+    shotVisible_ = true;
+    UpdateCaptureVisibility();
+    SetTimer(hwnd_, kTimerShotHide, kShotVisibleMs, nullptr);
+    mc::Log(L"Screenshot key: MacClone is visible to screen captures for %u s", kShotVisibleMs / 1000);
+}
+
 LRESULT CALLBACK App::Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     App& a = Get();
     if (!a.hwnd_ && m == WM_NCCREATE) a.hwnd_ = h; // messages arrive before CreateWindowEx returns
@@ -1148,6 +1202,7 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
         if (glass::Glass::Get().OnCaptureMessage())
             for (Surface* s : Gfx::Get().Surfaces())
                 if (dynamic_cast<GlassSource*>(s) || s->Visible()) s->Invalidate();
+        if (rawKeys_ && glass::Glass::Get().Mode() != glass::kLive) UpdateCaptureVisibility(); // live fell back
         return 0;
     case WM_MC_STATUS:
         if (bar_) bar_->OnStatus();
@@ -1193,6 +1248,9 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
     case WM_HOTKEY:
         if (w == kHotkeyLauncher) ToggleLauncher(false);
         return 0;
+    case WM_INPUT:
+        OnRawInput(l);
+        return DefWindowProcW(hwnd_, m, w, l);
     case WM_TIMER:
         if (w == kTimerPeek) {
             KillTimer(hwnd_, kTimerPeek);
@@ -1208,6 +1266,14 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
             SnapshotStep();
         } else if (w == kTimerSelfTest) {
             SelfTestStep();
+        } else if (w == kTimerShotHide) {
+            KillTimer(hwnd_, kTimerShotHide);
+            shotVisible_ = false;
+            UpdateCaptureVisibility();
+            SetTimer(hwnd_, kTimerShotThaw, kShotThawMs, nullptr);
+        } else if (w == kTimerShotThaw) {
+            KillTimer(hwnd_, kTimerShotThaw);
+            if (!shotVisible_) glass::Glass::Get().SetFrozen(false);
         }
         return 0;
     case WM_POWERBROADCAST:

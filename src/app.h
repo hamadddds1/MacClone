@@ -78,6 +78,10 @@ public:
     void TogglePlayer();
     bool PlayerOpen() const;
     ChatWindow* Chat() { return chat_.get(); }
+    // A screenshot key was pressed (Print Screen, Win+Shift+S): let screen captures see MacClone
+    // for a few seconds, with the live glass picture held still meanwhile.
+    void OnScreenshotKey();
+    bool VisibleToCapture() const;
     void ShowIntro();
     void CloseTransientPanels(Surface* except = nullptr);
     void Notify(const std::wstring& title, const std::wstring& body);
@@ -125,6 +129,11 @@ private:
     void UpdateMonitor();
     void UpdateTheme();
     void UpdateGlassInterest();
+    int EffectiveGlass() const;
+    void UpdateCaptureVisibility();
+    void OnRawInput(LPARAM l);
+    bool shotVisible_ = false;
+    bool rawKeys_ = false;
     void OnForeground(HWND h);
     void CheckFullscreen();
     void RegisterHotkeys();

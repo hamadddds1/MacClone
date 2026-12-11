@@ -1,6 +1,7 @@
 #include "chat.h"
 
 #include <windowsx.h>
+#include <shobjidl.h>
 
 #include <algorithm>
 #include <cmath>
@@ -246,17 +247,35 @@ void GCompose(ID2D1DeviceContext* dc, const D2D1_RECT_F& b, D2D1_COLOR_F c) {
     Line(dc, D2D1::Point2F(b.left + w * 0.44f, b.top + w * 0.56f), D2D1::Point2F(b.right - w * 0.1f, b.top + w * 0.1f), c, w * 0.1f);
 }
 
-void CopyToClipboard(HWND owner, const std::wstring& s) {
-    if (!OpenClipboard(owner)) return;
-    EmptyClipboard();
-    const size_t bytes = (s.size() + 1) * sizeof(wchar_t);
-    HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, bytes);
-    if (g) {
-        memcpy(GlobalLock(g), s.c_str(), bytes);
-        GlobalUnlock(g);
-        if (!SetClipboardData(CF_UNICODETEXT, g)) GlobalFree(g);
+// Returns true only when the text is really on the clipboard. Another app (clipboard history,
+// a password manager) may hold the clipboard for a moment, so opening it is tried a few times.
+bool CopyToClipboard(HWND owner, const std::wstring& text) {
+    if (text.empty()) return false;
+    // Windows wants CR LF line breaks for pasting into most apps.
+    std::wstring s;
+    s.reserve(text.size() + 16);
+    for (wchar_t c : text) {
+        if (c == L'\r') continue;
+        if (c == L'\n') s += L'\r';
+        s += c;
+    }
+    bool open = false;
+    for (int i = 0; i < 10 && !(open = OpenClipboard(owner)); ++i) Sleep(15);
+    if (!open) return false;
+    bool ok = false;
+    if (EmptyClipboard()) {
+        const size_t bytes = (s.size() + 1) * sizeof(wchar_t);
+        if (HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
+            if (void* p = GlobalLock(g)) {
+                memcpy(p, s.c_str(), bytes);
+                GlobalUnlock(g);
+                ok = SetClipboardData(CF_UNICODETEXT, g) != nullptr;
+            }
+            if (!ok) GlobalFree(g);
+        }
     }
     CloseClipboard();
+    return ok;
 }
 
 float g_alpha = 1.0f; // the opacity of what is being drawn (fading rows)
@@ -282,6 +301,7 @@ ChatWindow::~ChatWindow() {
 
 bool ChatWindow::Create() {
     if (!CreateWindowFor(L"MacClone.MacChat", WS_EX_APPWINDOW, WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU, nullptr, L"MacChat")) return false;
+    macchat::SetBackendPath(App::Get().Cfg().chatOpencode);
     demo_ = !macchat::Configured();
     models_ = demo_ ? macchat::DemoModels() : macchat::Models();
     if (models_.empty()) {
@@ -590,7 +610,45 @@ std::wstring ChatWindow::FinalText(const Turn& t) const {
     return s;
 }
 
-void ChatWindow::CopyText(const std::wstring& s) { CopyToClipboard(hwnd_, s); }
+bool ChatWindow::CopyText(const std::wstring& s) { return CopyToClipboard(hwnd_, s); }
+
+// What the Copy button under a reply copies: the answer, or when there is none (the reply
+// failed), the error, so the message can be pasted somewhere.
+std::wstring ChatWindow::CopyableText(const Turn& t) const {
+    std::wstring s = FinalText(t);
+    if (!s.empty()) return s;
+    for (const Block& b : t.blocks)
+        if (b.kind == Block::Error) {
+            if (!s.empty()) s += L"\n\n";
+            s += b.body;
+        }
+    return s;
+}
+
+// Lets the user point MacChat at the opencode program (opencode.exe, or npm's opencode.cmd).
+void ChatWindow::ChooseBackend() {
+    ComPtr<IFileOpenDialog> d;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) return;
+    const COMDLG_FILTERSPEC types[] = {{L"opencode", L"opencode*.exe;opencode*.cmd;opencode*.bat"},
+                                       {L"Programs", L"*.exe;*.cmd;*.bat"}};
+    d->SetFileTypes(2, types);
+    d->SetTitle(L"Choose opencode");
+    const std::wstring found = macchat::BackendPath();
+    if (!found.empty()) {
+        const std::wstring dir = found.substr(0, found.find_last_of(L'\\'));
+        ComPtr<IShellItem> folder;
+        if (SUCCEEDED(SHCreateItemFromParsingName(dir.c_str(), nullptr, IID_PPV_ARGS(&folder)))) d->SetFolder(folder.Get());
+    }
+    if (FAILED(d->Show(hwnd_))) return;
+    ComPtr<IShellItem> item;
+    PWSTR path = nullptr;
+    if (FAILED(d->GetResult(&item)) || FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) || !path) return;
+    App::Get().Cfg().chatOpencode = path;
+    CoTaskMemFree(path);
+    App::Get().SaveConfig();
+    macchat::SetBackendPath(App::Get().Cfg().chatOpencode);
+    Repaint();
+}
 
 void ChatWindow::OpenModelMenu() {
     std::vector<MenuItem> items;
@@ -604,6 +662,18 @@ void ChatWindow::OpenModelMenu() {
         }, models_[i].provider);
         it.checked = static_cast<int>(i) == Cur().model;
         items.push_back(it);
+    }
+    if (!demo_) {
+        items.push_back(MenuItem::Sep());
+        const std::wstring now = App::Get().Cfg().chatOpencode;
+        items.push_back(MenuItem::Act(L"Choose opencode…", [this] { ChooseBackend(); },
+                                      now.empty() ? L"Found by itself" : L"Picked"));
+        if (!now.empty())
+            items.push_back(MenuItem::Act(L"Find opencode by itself", [] {
+                App::Get().Cfg().chatOpencode.clear();
+                App::Get().SaveConfig();
+                macchat::SetBackendPath(L"");
+            }));
     }
     POINT at;
     GetCursorPos(&at);
@@ -856,7 +926,7 @@ void ChatWindow::OnClick(int id) {
             Turn& t = s.turns[ti];
             if (part == 250) t.activityOpen = !t.activityOpen;
             else if (part == 251) {
-                CopyText(FinalText(t));
+                t.copyOk = CopyText(CopyableText(t));
                 t.copiedAt = Gfx::Get().FrameNow();
                 SetTimer(hwnd_, kCopiedTimer, 1600, nullptr);
             } else if (part < static_cast<int>(t.blocks.size())) {
@@ -1381,15 +1451,17 @@ float ChatWindow::DrawTurn(ID2D1DeviceContext* dc, Turn& t, size_t ti, float y, 
     if (!t.streaming) {
         g_alpha = appear;
         const float fy = y + 2;
-        const D2D1_RECT_F cr = D2D1::RectF(x + kIndent - 8, fy, x + kIndent + 70, fy + 26);
+        const bool copyFailed = now - t.copiedAt < 1.5 && !t.copyOk;
+        const D2D1_RECT_F cr = D2D1::RectF(x + kIndent - 8, fy, x + kIndent + (copyFailed ? 118 : 70), fy + 26);
         const bool hot = HitArea(BlockId(ti, 251), cr);
         if (draw) {
             const float h = Anim(BlockId(ti, 251), hot ? 1.0f : 0.0f, 18.0f);
             if (h > 0) FillRR(dc, cr, 8, C(Alpha(th.hover, h)));
             const bool copied = now - t.copiedAt < 1.5;
-            if (copied) GCheck(dc, D2D1::RectF(cr.left + 8, fy + 6, cr.left + 22, fy + 20), C(Rgba(52, 199, 89)));
-            else GCopy(dc, D2D1::RectF(cr.left + 8, fy + 6, cr.left + 22, fy + 20), C(th.text2));
-            Text(dc, copied ? L"Copied" : L"Copy", D2D1::RectF(cr.left + 28, cr.top, cr.right, cr.bottom), 12.0f, C(th.text2));
+            if (copied && t.copyOk) GCheck(dc, D2D1::RectF(cr.left + 8, fy + 6, cr.left + 22, fy + 20), C(Rgba(52, 199, 89)));
+            else GCopy(dc, D2D1::RectF(cr.left + 8, fy + 6, cr.left + 22, fy + 20), C(copied ? th.danger : th.text2));
+            const wchar_t* label = !copied ? L"Copy" : t.copyOk ? L"Copied" : L"Nothing copied";
+            Text(dc, label, D2D1::RectF(cr.left + 28, cr.top, cr.right, cr.bottom), 12.0f, C(copied && !t.copyOk ? th.danger : th.text2));
             std::wstring meta;
             if (t.stopped) meta = L"Stopped";
             else if (t.failed) meta = L"Failed";

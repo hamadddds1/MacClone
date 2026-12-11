@@ -3,7 +3,7 @@
 // MacChat (chat.cpp) is only the window: it draws the conversation, the activity (thinking,
 // commands, file edits, to-dos), the model picker and the effort control. It never talks to a
 // network. Everything it needs from an AI comes through the three functions below, which live in
-// macchat_api.cpp. That file is left empty on purpose: put your API code there.
+// macchat_api.cpp, which connects it to opencode.
 //
 // How a reply flows:
 //   1. The user presses Send. MacChat builds a Request (the whole conversation so far, the chosen
@@ -113,6 +113,10 @@ std::vector<ModelInfo> Models();
 void Reply(const Request& request, const EventSink& emit, const std::atomic<bool>& stop);
 // The user pressed Stop (window's thread). Cancel a running request here if you need to.
 void Stop();
+// The program MacChat runs for replies (opencode), as picked with "Choose opencode…" in the model
+// menu; empty: look for it. BackendPath() says which program would be used now (empty: none found).
+void SetBackendPath(const std::wstring& path);
+std::wstring BackendPath();
 
 // ---- Demo mode (macchat_demo.cpp) --------------------------------------------------------------
 std::vector<ModelInfo> DemoModels();
