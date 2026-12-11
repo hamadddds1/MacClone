@@ -1346,3 +1346,9 @@ LRESULT Dock::Handle(UINT m, WPARAM w, LPARAM l) {
     }
     return Surface::Handle(m, w, l);
 }
+
+IconPixels Dock::IconForKey(const std::wstring& key) const {
+    for (const auto& it : items_)
+        if (!key.empty() && it.key == key && !it.icon.Empty()) return it.icon;
+    return IconPixels();
+}

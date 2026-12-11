@@ -190,7 +190,7 @@ const wchar_t* CornerAction(int a) {
     case 3: return mc::T(L"Desktop", L"Desktop");
     case 4: return mc::T(L"Kunci", L"Lock");
     case 5: return mc::T(L"Notifikasi", L"Notifications");
-    case 6: return mc::T(L"Semua Jendela", L"All Windows");
+    case 6: return L"Mission Control";
     case 7: return mc::T(L"Layar Mati", L"Screen Off");
     }
     return L"";
@@ -1108,6 +1108,8 @@ void SettingsWindow::PageCorners(ID2D1DeviceContext* dc) {
     Config& c = App::Get().Cfg();
     ToggleRow(dc, kIdW + 0, mc::T(L"Nyalakan Hot Corners", L"Turn on Hot Corners"),
               mc::T(L"Diam sebentar di pojok untuk menjalankan aksinya", L"Rest in a corner briefly to run its action"), c.modHotCorners);
+    ChoiceRow(dc, kIdW + 5, mc::T(L"Pintasan Mission Control", L"Mission Control shortcut"),
+              {mc::T(L"Mati", L"Off"), L"Ctrl+Alt+\u2191", L"F3", L"Ctrl+\u2191"}, c.missionHotkey);
     const wchar_t* names[4] = {mc::T(L"Kiri atas", L"Top left"), mc::T(L"Kanan atas", L"Top right"), mc::T(L"Kiri bawah", L"Bottom left"),
                                mc::T(L"Kanan bawah", L"Bottom right")};
     std::vector<std::wstring> acts;

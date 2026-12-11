@@ -207,6 +207,7 @@ void Config::Load() {
     deviceHud = ReadBool(path, L"MenuBar", L"DeviceHud", true);
 
     launcherHotkey = Clampi(ReadInt(path, L"Launcher", L"Hotkey", 0), 0, 1);
+    missionHotkey = Clampi(ReadInt(path, L"Mission", L"Hotkey", 1), 0, 3);
     calculator = ReadBool(path, L"Launcher", L"Calculator", true);
     spotlightFiles = ReadBool(path, L"Launcher", L"Files", true);
 
@@ -331,6 +332,7 @@ bool Config::Save() const {
     WriteBool(ini, L"MenuBar", L"DeviceHud", deviceHud);
 
     WriteInt(ini, L"Launcher", L"Hotkey", launcherHotkey);
+    WriteInt(ini, L"Mission", L"Hotkey", missionHotkey);
     WriteBool(ini, L"Launcher", L"Calculator", calculator);
     WriteBool(ini, L"Launcher", L"Files", spotlightFiles);
 

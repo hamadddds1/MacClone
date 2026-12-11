@@ -74,6 +74,7 @@ struct Config {
 
     // Launcher
     int launcherHotkey = 0;      // 0 Alt+Space, 1 Ctrl+Space
+    int missionHotkey = 1;       // Mission Control: 0 off, 1 Ctrl+Alt+Up, 2 F3, 3 Ctrl+Up
     bool calculator = true;
     bool spotlightFiles = true;  // the search also finds files in the user's folders
 

@@ -57,6 +57,8 @@ public:
     // Self-test: the badge count on the app whose name matches (-1 when it is not in the dock),
     // and adds a running, unpinned app the way a window from outside the dock would.
     int BadgeForTest(const std::wstring& name) const;
+    // The icon the dock shows for an app key (empty if the app isn't in the dock).
+    IconPixels IconForKey(const std::wstring& key) const;
     bool AddRunningForTest(const std::wstring& exe, bool* bounced);
     std::vector<std::wstring> AppNamesForTest() const;
 

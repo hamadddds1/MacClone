@@ -195,11 +195,13 @@ void ImmSurface::Tick(double now, float dt) {
     }
     now_ = now;
     dt_ = std::min(dt, 0.05f);
-    animActive_ = false;
     TickUI(now, dt_);
 }
 
 void ImmSurface::Draw(ID2D1DeviceContext* dc) {
+    // Cleared here, not in Tick: the layered path asks Animating() between Tick and Draw, and
+    // must see that the last frame was still moving.
+    animActive_ = false;
     hits_.clear();
     glassShapes_.clear();
     dc->SetTransform(D2D1::Matrix3x2F::Scale(scale_, scale_));

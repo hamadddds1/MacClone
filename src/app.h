@@ -11,6 +11,7 @@ class MenuBar;
 class ControlCenter;
 class CalendarPanel;
 class Launcher;
+class MissionControl;
 class SettingsWindow;
 class ChatWindow;
 class MusicPanel;
@@ -71,6 +72,7 @@ public:
     // The shell's app bars heard that a full-screen app opened or closed.
     void OnFullscreenNotice() { CheckFullscreen(); }
     void RunHotCorner(int corner);
+    void ToggleMission();
 
     // Primary monitor and its full rectangle (pixels).
     HMONITOR Monitor() const { return monitor_; }
@@ -227,6 +229,7 @@ private:
     std::unique_ptr<ControlCenter> cc_;
     std::unique_ptr<CalendarPanel> cal_;
     std::unique_ptr<Launcher> launcher_;
+    std::unique_ptr<MissionControl> mission_;
     std::unique_ptr<SettingsWindow> settings_;
     std::unique_ptr<ChatWindow> chat_;
     std::unique_ptr<MusicPanel> music_; // made the first time it opens

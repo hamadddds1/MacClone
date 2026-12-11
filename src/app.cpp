@@ -22,6 +22,7 @@
 #include "devicehud.h"
 #include "updater.h"
 #include "spotlight.h"
+#include "mission.h"
 
 #include <dbt.h>
 #include <psapi.h>
@@ -39,6 +40,7 @@ namespace {
 
 const wchar_t kShellClass[] = L"MacClone.Shell";
 const int kHotkeyLauncher = 1;
+const int kHotkeyMission = 2;
 const UINT_PTR kTimerPeek = 1, kTimerBench = 2, kTimerIdleTest = 3, kTimerStartBench = 4, kTimerSnapshot = 6, kTimerSelfTest = 7;
 // After a screenshot key: how long captures see MacClone, then how long until the live glass
 // takes a new picture (so it never blurs a picture of MacClone itself).
@@ -236,7 +238,7 @@ std::vector<bt::Device> TestDevices() {
 const wchar_t* kSnapStages[] = {L"desktop",        L"controlcenter",  L"calendar",       L"calendar-open",  L"logomenu",       L"appmenu",        L"launcher-search", L"spotlight-settings", L"spotlight-convert", L"launcher-chrome",
                                 L"launcher-grid",  L"settings-modules", L"settings-look", L"settings-dock",  L"settings-notify", L"settings-winanim",
                                 L"settings-system", L"settings-about", L"banner",        L"alert",          L"intro-hello",
-                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
+                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
 
 const wchar_t* kPhaseNames[6] = {L"Dock: pointer sweeps (magnify)", L"Control Center + calendar open/close",
                                  L"Launcher grid: page slides",     L"Settings: page and module changes",
@@ -458,6 +460,7 @@ bool App::Init(const std::wstring& cmd) {
 void App::Shutdown() {
     if (hwnd_) {
         UnregisterHotKey(hwnd_, kHotkeyLauncher);
+        UnregisterHotKey(hwnd_, kHotkeyMission);
         DeregisterShellHookWindow(hwnd_);
     }
     if (fgHook_) UnhookWinEvent(fgHook_);
@@ -488,6 +491,7 @@ void App::Shutdown() {
     intro_.reset();
     banner_.reset();
     launcher_.reset();
+    mission_.reset();
     cal_.reset();
     cc_.reset();
     dock_.reset();
@@ -799,6 +803,7 @@ void App::CloseTransientPanels(Surface* except) {
     if (cc_ && cc_.get() != except) cc_->Close();
     if (cal_ && cal_.get() != except) cal_->Close();
     if (launcher_ && launcher_.get() != except) launcher_->Close();
+    if (mission_ && mission_.get() != except && mission_->IsOpen()) mission_->Close();
     if (music_ && music_.get() != except) music_->Close();
     if (menu_ && menu_.get() != except && menu_->IsOpen()) menu_->Close();
 }
@@ -1211,6 +1216,45 @@ void App::SelfTestStep() {
             tray::FeedForTest(tray::Pack(NIM_DELETE, me, 7, 0, 0, L""));
             t.Check(hid && back && tray::Items().empty(), L"tray: icons hide, come back and go away when their app says");
             t.Check(!taskbar::IsTaskbarWindow(nullptr) && taskbar::ExplorerTray() != hwnd_, L"tray: MacClone never mistakes itself for the taskbar");
+        }
+        // 23. Mission Control: the grid fits every window without overlaps or stretching, and a
+        //     click picks the window it was on.
+        {
+            const std::vector<D2D1_SIZE_F> sizes = {D2D1::SizeF(1200, 800), D2D1::SizeF(600, 900), D2D1::SizeF(300, 200),
+                                                    D2D1::SizeF(1920, 1040), D2D1::SizeF(800, 600)};
+            const D2D1_RECT_F area = D2D1::RectF(60, 70, 1860, 950);
+            const auto g = MissionGrid(sizes, area, 34, 44);
+            bool inside = g.size() == sizes.size(), apart = true, aspect = true, notBigger = true;
+            for (size_t i = 0; i < g.size(); ++i) {
+                const float w = g[i].right - g[i].left, h = g[i].bottom - g[i].top;
+                if (g[i].left < area.left - 0.5f || g[i].right > area.right + 0.5f || g[i].top < area.top - 0.5f || g[i].bottom > area.bottom + 0.5f)
+                    inside = false;
+                if (std::fabs(w / h - sizes[i].width / sizes[i].height) > 0.01f) aspect = false;
+                if (w > sizes[i].width + 0.5f) notBigger = false;
+                for (size_t j = 0; j < i; ++j)
+                    if (g[i].left < g[j].right && g[j].left < g[i].right && g[i].top < g[j].bottom && g[j].top < g[i].bottom) apart = false;
+            }
+            const auto one = MissionGrid({D2D1::SizeF(400, 300)}, area, 34, 44);
+            const bool small = one.size() == 1 && std::fabs(one[0].right - one[0].left - 400) < 0.5f;
+            t.Check(inside && apart && aspect && notBigger && small, L"Mission Control: windows fit side by side, never stretched or overlapping");
+            MissionControl mc;
+            if (mc.Create()) {
+                std::vector<HWND> wins;
+                const wchar_t* titles[3] = {L"Mission A", L"Mission B", L"Mission C"};
+                for (int i = 0; i < 3; ++i)
+                    wins.push_back(CreateWindowExW(0, L"STATIC", titles[i], WS_OVERLAPPEDWINDOW | WS_VISIBLE, 100 + i * 120, 120 + i * 60,
+                                                   500 + i * 80, 360, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr));
+                mc.OpenForTest(wins);
+                const int n = mc.CountForTest();
+                mc.ClickForTest(1);
+                const bool picked = mc.ChosenForTest() == wins[1] && !mc.IsOpen();
+                mc.FinishForTest(); // the glide back, without waiting for its frames
+                t.Check(n == 3 && picked && !mc.Visible() && GetForegroundWindow() == wins[1],
+                        L"Mission Control: shows each window and a click brings that one to the front (" + std::to_wstring(n) + L")");
+                for (HWND h : wins) DestroyWindow(h);
+            } else {
+                t.Check(false, L"Mission Control: window created");
+            }
         }
         // 22. Spotlight: unit conversions, settings and commands, files in the user's folders.
         {
@@ -1708,18 +1752,7 @@ void App::RunHotCorner(int corner) {
     }
     case 4: sys::Lock(); break;
     case 5: ToggleCalendar(); break;
-    case 6: { // all windows (Win+Tab)
-        INPUT in[4] = {};
-        for (auto& i : in) i.type = INPUT_KEYBOARD;
-        in[0].ki.wVk = VK_LWIN;
-        in[1].ki.wVk = VK_TAB;
-        in[2].ki.wVk = VK_TAB;
-        in[2].ki.dwFlags = KEYEVENTF_KEYUP;
-        in[3].ki.wVk = VK_LWIN;
-        in[3].ki.dwFlags = KEYEVENTF_KEYUP;
-        SendInput(4, in, sizeof(INPUT));
-        break;
-    }
+    case 6: ToggleMission(); break;
     case 7: DefWindowProcW(hwnd_, WM_SYSCOMMAND, SC_MONITORPOWER, 2); break; // screen off
     default: break;
     }
@@ -1732,6 +1765,29 @@ void App::RegisterHotkeys() {
     if (launcher_)
         if (!RegisterHotKey(hwnd_, kHotkeyLauncher, (cfg_.launcherHotkey == 1 ? MOD_CONTROL : MOD_ALT) | MOD_NOREPEAT, VK_SPACE))
             mc::Log(L"Launcher shortcut is taken by another app");
+    UnregisterHotKey(hwnd_, kHotkeyMission);
+    if (cfg_.missionHotkey > 0) {
+        const UINT mods[4] = {0, MOD_CONTROL | MOD_ALT, 0, MOD_CONTROL};
+        const UINT keys[4] = {0, VK_UP, VK_F3, VK_UP};
+        if (!RegisterHotKey(hwnd_, kHotkeyMission, mods[cfg_.missionHotkey] | MOD_NOREPEAT, keys[cfg_.missionHotkey]))
+            mc::Log(L"Mission Control shortcut is taken by another app");
+    }
+}
+
+void App::ToggleMission() {
+    if (!mission_) {
+        mission_ = std::make_unique<MissionControl>();
+        if (!mission_->Create()) {
+            mission_.reset();
+            return;
+        }
+    }
+    if (mission_->IsOpen()) {
+        mission_->Close();
+        return;
+    }
+    CloseTransientPanels(mission_.get());
+    mission_->Open();
 }
 
 void CALLBACK App::WinEventProc(HWINEVENTHOOK hook, DWORD ev, HWND h, LONG obj, LONG child, DWORD, DWORD) {
@@ -1961,6 +2017,7 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_HOTKEY:
         if (w == kHotkeyLauncher) ToggleLauncher(false);
+        else if (w == kHotkeyMission && !game_) ToggleMission();
         return 0;
     case WM_INPUT:
         OnRawInput(l);
@@ -2512,6 +2569,20 @@ void App::SnapshotStep() {
         for (size_t i = 0; i < names.size() && i < 3; ++i)
             for (int k = 0; k < counts[i]; ++k) AddTestNotice(names[i], L"", L"Test", L"badge", 0x888888);
         if (banner_) banner_->Show(false);
+    }
+    if (st == L"mission") {
+        // Three windows of different shapes, as Mission Control lays them out.
+        std::vector<HWND> wins;
+        const wchar_t* titles[3] = {L"Notes \u2014 Shopping list", L"Report.docx", L"Calculator"};
+        const int sz[3][2] = {{900, 620}, {700, 860}, {340, 520}};
+        for (int i = 0; i < 3; ++i)
+            wins.push_back(CreateWindowExW(0, L"STATIC", titles[i], WS_OVERLAPPEDWINDOW | WS_VISIBLE, 80 + i * 200, 90 + i * 40, sz[i][0],
+                                           sz[i][1], nullptr, nullptr, GetModuleHandleW(nullptr), nullptr));
+        if (!mission_) {
+            mission_ = std::make_unique<MissionControl>();
+            if (!mission_->Create()) mission_.reset();
+        }
+        if (mission_) mission_->OpenForTest(wins);
     }
     if (st == L"logomenu" && bar_) click(bar_.get(), 20, MenuBarHeight() / bar_->Scale() / 2);
     if ((st == L"spotlight-settings" || st == L"spotlight-convert") && launcher_) {
