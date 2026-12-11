@@ -493,7 +493,7 @@ void Launcher::DrawAppIcon(ID2D1DeviceContext* dc, int app, const D2D1_RECT_F& r
     }
     auto& bmp = iconBmp_[app];
     // A few new bitmaps per frame at most, so opening the grid never stalls a frame.
-    if (!bmp && app < static_cast<int>(iconPx_.size()) && !iconPx_[app].Empty() && bitmapsThisFrame_ < 24) {
+    if (!bmp && app < static_cast<int>(iconPx_.size()) && !iconPx_[app].Empty() && bitmapsThisFrame_ < 40) {
         bmp = Gfx::Get().MakeBitmap(iconPx_[app]);
         ++bitmapsThisFrame_;
     }

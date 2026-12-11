@@ -22,6 +22,7 @@ public:
     std::function<void(BannerCard*)> onLeave;
 
 protected:
+    void DropCaches() override { cache_ = glass::Cache(); }
     void DrawUI(ID2D1DeviceContext* dc) override;
     void OnClick(int id) override;
     LRESULT HandleMore(UINT m, WPARAM w, LPARAM l) override;
@@ -60,6 +61,7 @@ public:
     bool Done() const { return done_ && !Visible(); }
 
 protected:
+    void DropCaches() override { cache_ = glass::Cache(); }
     void DrawUI(ID2D1DeviceContext* dc) override;
     void OnClick(int id) override;
     bool OnKey(WPARAM vk) override;
@@ -89,6 +91,7 @@ public:
     bool IsOpen() const { return Visible() && !Closing(); }
 
 protected:
+    void DropCaches() override { cache_ = glass::Cache(); }
     void DrawUI(ID2D1DeviceContext* dc) override;
     void OnClick(int id) override;
     bool OnKey(WPARAM vk) override;

@@ -85,6 +85,15 @@ public:
     };
     Timing& Times() { return times_; }
 
+    // Hands back memory the GPU driver and Direct2D keep for reuse (after windows let go of
+    // their buffers). Cheap; nothing visible changes.
+    void Trim();
+    // Called whenever a hidden window let go of its buffers, so the app can trim soon.
+    void SetReleasedHook(std::function<void()> f) { releasedHook_ = std::move(f); }
+    void Released() {
+        if (releasedHook_) releasedHook_();
+    }
+
     void Register(Surface* s);
     void Unregister(Surface* s);
     const std::vector<Surface*>& Surfaces() const { return surfaces_; }
@@ -123,6 +132,7 @@ private:
     double frameNow_ = 0;
     std::vector<Surface*> surfaces_;
     Timing times_;
+    std::function<void()> releasedHook_;
 };
 
 // A top-level window drawn on the GPU.
@@ -189,6 +199,10 @@ public:
 
     void ReleaseGraphics();
     bool CreateGraphics();
+    // A hidden window gives its buffers back after a while (they come back on the next show).
+    // Also called by the self-test to do it at once.
+    void ReleaseWhileHidden();
+    bool HoldsGraphics() const { return swap_ || target_ || dib_; }
 
     // Layered fallback only: saves the last drawn frame as a PNG (used for screenshots in tests).
     bool SaveFramePng(const std::wstring& path);
@@ -200,6 +214,10 @@ protected:
     virtual LRESULT Handle(UINT m, WPARAM w, LPARAM l);
     virtual void OnHidden() {}
     virtual void OnScaleChanged() {}
+    // Drops what the window can make again when shown (glass caches, bitmaps). Hidden only.
+    virtual void DropCaches() {}
+    // Windows that must keep their buffers while hidden (shown again at once, many times).
+    virtual bool KeepWhileHidden() const { return false; }
 
     HWND hwnd_ = nullptr;
     int x_ = 0, y_ = 0, w_ = 0, h_ = 0;

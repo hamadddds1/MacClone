@@ -60,6 +60,7 @@ public:
     std::function<void(int dir)> onSwitch;
 
 protected:
+    void DropCaches() override { cache_ = glass::Cache(); }
     void DrawUI(ID2D1DeviceContext* dc) override;
     void OnClick(int id) override;
     void OnHover(int id) override;

@@ -38,6 +38,7 @@ public:
     bool Demo() const { return demo_; }
 
 protected:
+    void DropCaches() override { cache_ = glass::Cache(); }
     void DrawUI(ID2D1DeviceContext* dc) override;
     void OnClick(int id) override;
     void OnRightClick(int id) override;

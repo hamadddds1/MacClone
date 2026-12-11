@@ -15,6 +15,7 @@ public:
     int ShownCount() const { return shown_; }
 
 protected:
+    void DropCaches() override { cache_ = glass::Cache(); }
     void DrawUI(ID2D1DeviceContext* dc) override;
     void OnClick(int id) override;
     bool ExtraAnimating() override;

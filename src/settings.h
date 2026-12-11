@@ -14,6 +14,7 @@ public:
     enum Page { kModules = 0, kLook, kDockPage, kMenuBarPage, kLauncherPage, kNotifyPage, kCornersPage, kWinAnimPage, kSystemPage, kAbout, kPageCount };
 
 protected:
+    void DropCaches() override { cache_ = glass::Cache(); previewCache_ = glass::Cache(); }
     void DrawUI(ID2D1DeviceContext* dc) override;
     void OnClick(int id) override;
     void OnSlide(int id, float t, bool done) override;

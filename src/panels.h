@@ -17,6 +17,7 @@ public:
     bool IsOpen() const { return Visible() && !Closing(); }
 
 protected:
+    void DropCaches() override { cache_ = glass::Cache(); }
     virtual float PanelW() const = 0;
     virtual float PanelH() = 0;
     virtual void OnOpen() {}

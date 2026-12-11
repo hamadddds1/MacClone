@@ -23,6 +23,7 @@
 #include "updater.h"
 
 #include <dbt.h>
+#include <psapi.h>
 #include <wtsapi32.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -43,6 +44,9 @@ const UINT_PTR kTimerPeek = 1, kTimerBench = 2, kTimerIdleTest = 3, kTimerStartB
 const UINT_PTR kTimerShotHide = 8, kTimerShotThaw = 9;
 // Software update: the first look 30 s after start (start-up stays quick), then every 6 hours.
 const UINT_PTR kTimerUpdate = 10, kTimerUpdateShow = 11;
+// Memory trim: once start-up settles, and a moment after windows give their buffers back.
+const UINT_PTR kTimerTrim = 12;
+const UINT kTrimAfterStartMs = 45000, kReleaseSoonAfterLockMs = 20000; // panels let go 15 s after closing
 const UINT kUpdateFirstMs = 30000, kUpdateEveryMs = 6 * 3600 * 1000;
 const UINT kShotVisibleMs = 10000, kShotThawMs = 250;
 const UINT kMsgRestoreDone = WM_APP + 91;
@@ -344,6 +348,7 @@ bool App::Init(const std::wstring& cmd) {
         return false;
     }
     UpdateTheme();
+    Gfx::Get().SetReleasedHook([this] { TrimSoon(3000); });
     menu_ = std::make_unique<MenuPopup>();
     menu_->Create();
 
@@ -415,6 +420,7 @@ bool App::Init(const std::wstring& cmd) {
         }
         const bool soon = GetEnvironmentVariableW(L"MACCLONE_UPDATE_CHECK_NOW", nullptr, 0) > 0; // tests
         SetTimer(hwnd_, kTimerUpdate, soon ? 2000 : kUpdateFirstMs, nullptr);
+        TrimSoon(kTrimAfterStartMs);
     }
 
     if (HasArg(cmd, L"--bench")) {
@@ -703,6 +709,34 @@ void App::UpdateReservedSpace() {
     if (!topSlot_) return;
     topSlot_->SetThickness(bar_ && !fullscreen_ ? MenuBarHeight() : 0);
     bottomSlot_->SetThickness(dock_ && cfg_.reserveSpace && !cfg_.autoHide ? dock_->ReservedHeight() : 0);
+}
+
+void App::TrimSoon(UINT ms) {
+    if (hwnd_ && !tool_) SetTimer(hwnd_, kTimerTrim, ms, nullptr);
+}
+
+std::pair<double, double> App::TrimMemory(const wchar_t* why, bool force) {
+    auto ws = [] {
+        PROCESS_MEMORY_COUNTERS pm = {};
+        pm.cb = sizeof(pm);
+        return GetProcessMemoryInfo(GetCurrentProcess(), &pm, sizeof(pm)) ? pm.WorkingSetSize / 1048576.0 : 0.0;
+    };
+    const ULONGLONG now = GetTickCount64();
+    const double before = ws();
+    if (!force && lastTrim_ && now - lastTrim_ < 60000) return {before, before}; // at most once a minute
+    lastTrim_ = now;
+    ++trims_;
+    Gfx::Get().Trim();
+    // Freed heap pages go back to Windows (HeapOptimizeResources, Windows 8.1 and later).
+    struct {
+        DWORD version, flags;
+    } opt = {1, 0};
+    HeapSetInformation(nullptr, static_cast<HEAP_INFORMATION_CLASS>(3), &opt, sizeof(opt));
+    // Pages not touched while idle leave the working set; they come back in if used again.
+    SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
+    const double after = ws();
+    mc::Log(L"Memory trimmed (%ls): %.1f MB -> %.1f MB working set", why, before, after);
+    return {before, after};
 }
 
 void App::Woke(const wchar_t* why) {
@@ -1176,6 +1210,24 @@ void App::SelfTestStep() {
             tray::FeedForTest(tray::Pack(NIM_DELETE, me, 7, 0, 0, L""));
             t.Check(hid && back && tray::Items().empty(), L"tray: icons hide, come back and go away when their app says");
             t.Check(!taskbar::IsTaskbarWindow(nullptr) && taskbar::ExplorerTray() != hwnd_, L"tray: MacClone never mistakes itself for the taskbar");
+        }
+        // 21. Memory: a closed panel gives its buffers back and gets them again when it opens;
+        //     the trim runs and never grows the working set.
+        if (cc_) {
+            ToggleControlCenter();
+            cc_->Render(mc::Now(), 1.0f / 60);
+            const bool had = cc_->HoldsGraphics();
+            cc_->Show(false);
+            cc_->ReleaseWhileHidden();
+            const bool freed = !cc_->HoldsGraphics();
+            ToggleControlCenter();
+            cc_->Render(mc::Now(), 1.0f / 60);
+            const bool back = cc_->HoldsGraphics() && cc_->Visible();
+            cc_->Show(false);
+            const auto mem = TrimMemory(L"self-test", true);
+            t.Check(had && freed && back, L"memory: a closed panel lets go of its buffers and opens again normally");
+            t.Check(mem.second <= mem.first + 1.0, L"memory: idle trim (" + std::to_wstring(static_cast<int>(mem.first)) + L" MB -> " +
+                                                     std::to_wstring(static_cast<int>(mem.second)) + L" MB)");
         }
         // 20. Dock badges: notices count on the right app's icon and clear when it comes to the
         //     front; an app opened outside the dock hops once as it arrives.
@@ -1868,6 +1920,14 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
         if (w == kTimerPeek) {
             KillTimer(hwnd_, kTimerPeek);
             if (cfg_.hideTaskbar) taskbar::KeepHidden();
+        } else if (w == kTimerTrim) {
+            KillTimer(hwnd_, kTimerTrim);
+            // Not while something moves: the pages would only fault back in mid-animation.
+            bool busy = false;
+            for (Surface* sf : Gfx::Get().Surfaces())
+                if (sf->NeedsFrame()) busy = true;
+            if (busy) TrimSoon(5000);
+            else TrimMemory(L"idle");
         } else if (w == kTimerStartBench) {
             KillTimer(hwnd_, kTimerStartBench);
             RunBenchmark();
@@ -1929,6 +1989,7 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
                 mc::Log(L"Session locked: pausing");
                 CloseTransientPanels();
                 if (dock_) dock_->UpdateBackgroundTimer();
+                TrimSoon(kReleaseSoonAfterLockMs);
             }
             break;
         case WTS_SESSION_UNLOCK:

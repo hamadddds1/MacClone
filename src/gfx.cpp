@@ -9,6 +9,8 @@
 
 namespace {
 const UINT_PTR kCloseTimer = 0xC105E;
+const UINT_PTR kReleaseTimer = 0xC105F;
+const UINT kReleaseAfterMs = 15000; // a window hidden this long gives its buffers back
 // Logs which graphics step failed, with its error code, so a start-up failure can be diagnosed.
 bool Fail(const wchar_t* step, HRESULT hr) {
     mc::Log(L"Graphics: %ls failed (0x%08lX)", step, static_cast<unsigned long>(hr));
@@ -413,7 +415,13 @@ LRESULT Surface::Handle(UINT m, WPARAM w, LPARAM l) {
                 visible_ = false;
                 ResetMotion();
                 OnHidden();
+                if (!KeepWhileHidden()) SetTimer(hwnd_, kReleaseTimer, kReleaseAfterMs, nullptr);
             }
+            return 0;
+        }
+        if (w == kReleaseTimer) {
+            KillTimer(hwnd_, kReleaseTimer);
+            if (!visible_) ReleaseWhileHidden();
             return 0;
         }
         break;
@@ -471,7 +479,11 @@ void Surface::SetBounds(int x, int y, int w, int h) {
 void Surface::Show(bool show, bool activate) {
     if (show) {
         KillTimer(hwnd_, kCloseTimer);
+        KillTimer(hwnd_, kReleaseTimer);
         closing_ = false;
+        // After a release the visual is made again first, so an opening animation started right
+        // after this has something to move.
+        if (!visual_ && !Gfx::Get().Layered()) CreateGraphics();
         const LONG_PTR ex = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
         if (activate) {
             StripSystemFrame();
@@ -492,13 +504,36 @@ void Surface::Show(bool show, bool activate) {
             visible_ = false;
             ResetMotion();
             OnHidden();
+            if (!KeepWhileHidden()) SetTimer(hwnd_, kReleaseTimer, kReleaseAfterMs, nullptr);
         }
     }
+}
+
+void Surface::ReleaseWhileHidden() {
+    if (visible_) return;
+    const bool had = HoldsGraphics();
+    ReleaseGraphics();
+    DropCaches();
+    dirty_ = true;
+    Gfx& g = Gfx::Get();
+    if (!g.Layered()) g.Commit();
+    if (had) g.Released();
 }
 
 bool Surface::NeedsFrame() {
     if (!visible_ || !hwnd_) return false;
     return dirty_ || Animating() || motion_.on;
+}
+
+void Gfx::Trim() {
+    if (d2dDevice_) d2dDevice_->ClearResources(0);
+    ComPtr<IDXGIDevice3> dxgi3;
+    if (dxgiDevice_ && SUCCEEDED(dxgiDevice_.As(&dxgi3))) {
+        ComPtr<ID3D11DeviceContext> ctx;
+        if (d3d_) d3d_->GetImmediateContext(&ctx);
+        if (ctx) ctx->ClearState(); // Direct2D sets its state again on every draw
+        dxgi3->Trim();
+    }
 }
 
 bool Surface::CreateGraphics() {

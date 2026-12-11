@@ -22,6 +22,7 @@ public:
     bool Grid() const { return grid_; }
 
 protected:
+    void DropCaches() override { cache_ = glass::Cache(); for (auto& b : iconBmp_) b.Reset(); }
     void DrawUI(ID2D1DeviceContext* dc) override;
     void OnClick(int id) override;
     void OnHover(int id) override;

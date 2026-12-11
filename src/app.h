@@ -161,6 +161,11 @@ private:
     void ScreenChanged();
     // Windows was locked (or went to sleep) and is back: pick up what changed while away.
     void Woke(const wchar_t* why);
+    // Gives memory back to Windows: GPU buffers of hidden windows, freed heap pages and the
+    // working set. Runs when MacClone is idle (soon after start, after windows close, on lock).
+    // Returns the working set in MB before and after.
+    std::pair<double, double> TrimMemory(const wchar_t* why, bool force = false);
+    void TrimSoon(UINT ms);
     void UpdateTheme();
     void UpdateGlassInterest();
     int EffectiveGlass() const;
@@ -197,6 +202,8 @@ private:
     bool locked_ = false;
     bool sessionNotify_ = false;
     ULONGLONG lastWoke_ = 0;
+    ULONGLONG lastTrim_ = 0;
+    int trims_ = 0;
     int wokeCount_ = 0; // for the self-test
     bool game_ = false;
     bool glassDirty_ = true;
