@@ -4,6 +4,7 @@
 #pragma once
 #include "app.h"
 #include "sysinfo.h"
+#include "tray.h"
 
 #include <map>
 
@@ -25,11 +26,16 @@ public:
     POINT PanelAnchor(int which) const; // 0 control center, 1 clock, 2 music (control center if hidden)
     // The song or its state changed: the music icon comes, goes or changes.
     void OnMedia() { Repaint(); }
+    // Other apps' tray icons changed (WM_MC_TRAY).
+    void OnTray();
+    size_t TrayIconsForTest() const { return trayShown_; }
+    void OpenTrayForTest() { trayOpen_ = true; Repaint(); }
 
 protected:
     void DrawUI(ID2D1DeviceContext* dc) override;
     void OnClick(int id) override;
     void OnHover(int id) override;
+    void OnRightClick(int id) override;
     void TickUI(double now, float dt) override;
     bool ExtraAnimating() override;
     LRESULT HandleMore(UINT m, WPARAM w, LPARAM l) override;
@@ -70,6 +76,18 @@ private:
     float Pop(int key, int state);
     std::map<int, int> iconState_;
     bool wifiJoining_ = false;
+    // Other apps' tray icons: the list, their bitmaps, and whether the hidden ones are shown.
+    struct TrayIcon {
+        tray::Item item;
+        ComPtr<ID2D1Bitmap1> bmp;
+        uint64_t bmpGen = 0, devGen = 0;
+        bool hidden = false;
+        D2D1_RECT_F r = {};
+    };
+    std::vector<TrayIcon> tray_;
+    bool trayOpen_ = false;
+    size_t trayShown_ = 0;
+    void ClickTray(int id, tray::Mouse m);
 };
 
 // Ids of the menu bar's parts.
@@ -85,4 +103,5 @@ enum : int {
     kBarBattery = 105,
     kBarTray = 106,
     kBarMusic = 107,
+    kBarTrayIcon0 = 2000, // + index into the tray icon list
 };

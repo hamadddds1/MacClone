@@ -15,6 +15,7 @@
 #include "settings.h"
 #include "sysinfo.h"
 #include "taskbar.h"
+#include "tray.h"
 #include "winanim.h"
 #include "updatecard.h"
 #include "bt.h"
@@ -196,6 +197,7 @@ struct SelfTest {
     int launchesBefore = 0;
     std::vector<std::wstring> lines;
     int failed = 0;
+    std::vector<UINT> trayMsgs; // mouse messages a test tray icon got, as its app sees them
     void Check(bool ok, const std::wstring& what) {
         lines.push_back(std::wstring(ok ? L"PASS  " : L"FAIL  ") + what);
         if (!ok) ++failed;
@@ -228,7 +230,7 @@ std::vector<bt::Device> TestDevices() {
 const wchar_t* kSnapStages[] = {L"desktop",        L"controlcenter",  L"calendar",       L"logomenu",       L"appmenu",        L"launcher-search", L"launcher-chrome",
                                 L"launcher-grid",  L"settings-modules", L"settings-look", L"settings-dock",  L"settings-notify", L"settings-winanim",
                                 L"settings-system", L"settings-about", L"banner",        L"alert",          L"intro-hello",
-                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
+                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
 
 const wchar_t* kPhaseNames[6] = {L"Dock: pointer sweeps (magnify)", L"Control Center + calendar open/close",
                                  L"Launcher grid: page slides",     L"Settings: page and module changes",
@@ -462,6 +464,7 @@ void App::Shutdown() {
     if (bottomSlot_) bottomSlot_->Remove();
     sys::Stop();
     bt::Stop();
+    tray::Stop();
     deviceHud_.reset();
     notify::Feed::Get().Stop();
     glass::Glass::Get().Stop();
@@ -551,6 +554,10 @@ void App::ApplyModules() {
     media::SetNotifyWindow(hwnd_);
     // The menu bar's music icon needs to know when something plays.
     media::Background(cfg_.modMenuBar && cfg_.showNowPlaying);
+    // Other apps' tray icons, only while the menu bar shows them.
+    if (cfg_.modMenuBar && cfg_.trayIcons && !g_test.on && !g_snap.on) tray::Start(hwnd_);
+    else if (tray::Running()) tray::Stop();
+    if (bar_) bar_->OnTray();
 }
 
 void App::ApplyConfig() {
@@ -591,7 +598,7 @@ void App::HideTaskbar() {
     if (showHook_) UnhookWinEvent(showHook_);
     showHook_ = nullptr;
     DWORD pid = 0;
-    if (HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr)) GetWindowThreadProcessId(tray, &pid);
+    if (HWND tray = taskbar::ExplorerTray()) GetWindowThreadProcessId(tray, &pid);
     if (pid)
         showHook_ = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, nullptr, WinEventProc, pid, 0, WINEVENT_OUTOFCONTEXT);
 }
@@ -1057,6 +1064,39 @@ void App::SelfTestStep() {
         } else {
             t.Check(false, L"MacChat window opens");
         }
+        // 14. Other apps' tray icons: Windows' message format is read right, a hidden icon leaves the
+        // bar, and a click reaches the app the way Explorer sends it.
+        {
+            tray::ClearForTest();
+            const DWORD me = static_cast<DWORD>(reinterpret_cast<ULONG_PTR>(hwnd_));
+            const UINT cb = WM_APP + 77;
+            HICON ic = LoadIconW(nullptr, IDI_APPLICATION);
+            auto add = tray::Pack(NIM_ADD, me, 7, NIF_MESSAGE | NIF_ICON | NIF_TIP, cb, L"Test app\nsecond line");
+            reinterpret_cast<DWORD*>(add.data())[2 + 5] = static_cast<DWORD>(reinterpret_cast<ULONG_PTR>(ic)); // nid.hIcon
+            tray::Parsed p;
+            t.Check(tray::Parse(add.data(), add.size(), p) && p.message == NIM_ADD && p.id == 7 && p.callback == cb && p.tip.size() > 8,
+                    L"tray: Windows' icon message is read field by field");
+            tray::FeedForTest(add);
+            tray::FeedForTest(tray::Pack(NIM_SETVERSION, me, 7, 0, 0, L"", 0, 0, NOTIFYICON_VERSION_4));
+            auto items = tray::Items();
+            t.Check(items.size() == 1 && items[0].tip == L"Test app" && !items[0].icon.Empty() && items[0].version == NOTIFYICON_VERSION_4,
+                    L"tray: an app's icon shows with its tooltip's first line");
+            if (!items.empty()) {
+                t.trayMsgs.clear();
+                tray::Click(items[0], tray::Mouse::Left, POINT{100, 20});
+                tray::Click(items[0], tray::Mouse::Right, POINT{100, 20});
+                const std::vector<UINT> want = {WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, NIN_SELECT,
+                                                WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_CONTEXTMENU};
+                t.Check(t.trayMsgs == want, L"tray: left and right clicks reach the app as Explorer sends them");
+            }
+            tray::FeedForTest(tray::Pack(NIM_MODIFY, me, 7, NIF_STATE, 0, L"", NIS_HIDDEN, NIS_HIDDEN));
+            const bool hid = tray::Items().empty();
+            tray::FeedForTest(tray::Pack(NIM_MODIFY, me, 7, NIF_STATE, 0, L"", 0, NIS_HIDDEN));
+            const bool back = tray::Items().size() == 1;
+            tray::FeedForTest(tray::Pack(NIM_DELETE, me, 7, 0, 0, L""));
+            t.Check(hid && back && tray::Items().empty(), L"tray: icons hide, come back and go away when their app says");
+            t.Check(!taskbar::IsTaskbarWindow(nullptr) && taskbar::ExplorerTray() != hwnd_, L"tray: MacClone never mistakes itself for the taskbar");
+        }
         // 13. Bluetooth: device kinds from their class numbers, the Control Center list, and a
         // connect that shows the device card.
         {
@@ -1276,6 +1316,7 @@ void CALLBACK App::WinEventProc(HWINEVENTHOOK hook, DWORD ev, HWND h, LONG obj, 
 
 void App::OnForeground(HWND h) {
     if (!h || apps::IsOwnWindow(h)) return;
+    tray::KeepOnTop();
     lastApp_ = h;
     if (bar_) bar_->OnForeground(h);
     if (dock_) dock_->RequestRefresh();
@@ -1403,7 +1444,9 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
         }
         return 0;
     }
+    if (m == taskbarCreated_ && taskbarCreated_ && tray::OwnBroadcast()) return 0; // MacClone asked apps for their icons
     if (m == taskbarCreated_ && taskbarCreated_) {
+        tray::ExplorerRestarted();
         // Explorer restarted: hide its new taskbar again and re-register with the shell.
         mc::Log(L"Explorer restarted");
         if (cfg_.hideTaskbar) HideTaskbar();
@@ -1456,6 +1499,13 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_MC_BT:
         OnBluetooth();
+        return 0;
+    case WM_APP + 77:
+        // The self-test's pretend tray icon.
+        if (g_test.on) g_test.trayMsgs.push_back(LOWORD(l));
+        return 0;
+    case WM_MC_TRAY:
+        if (bar_) bar_->OnTray();
         return 0;
     case WM_DEVICECHANGE:
         // A device came or went (headphones connecting are one): read the Bluetooth list again.
@@ -2076,6 +2126,25 @@ void App::SnapshotStep() {
             sys::SetTestStatus(&s);
             if (bar_) bar_->OnStatus();
             SetTimer(hwnd_, kTimerSnapshot, st == L"bar-pop" ? 90 : 1600, nullptr);
+            return;
+        }
+        if (st == L"bar-tray") {
+            // Four apps' icons; the second is moved behind the arrow, which is open.
+            tray::ClearForTest();
+            const DWORD me = static_cast<DWORD>(reinterpret_cast<ULONG_PTR>(hwnd_));
+            const wchar_t* ids[4] = {IDI_APPLICATION, IDI_INFORMATION, IDI_WARNING, IDI_SHIELD};
+            for (int i = 0; i < 4; ++i) {
+                auto d = tray::Pack(NIM_ADD, me, 50 + i, NIF_MESSAGE | NIF_ICON | NIF_TIP, WM_APP + 77, L"Test " + std::to_wstring(i));
+                reinterpret_cast<DWORD*>(d.data())[7] = static_cast<DWORD>(reinterpret_cast<ULONG_PTR>(LoadIconW(nullptr, ids[i])));
+                tray::FeedForTest(d);
+            }
+            cfg_.trayIcons = true;
+            cfg_.trayHidden = {L"macclone.exe#51"};
+            if (bar_) {
+                bar_->OnTray();
+                bar_->OpenTrayForTest();
+            }
+            SetTimer(hwnd_, kTimerSnapshot, 1600, nullptr);
             return;
         }
     }

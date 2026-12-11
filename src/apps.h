@@ -47,6 +47,8 @@ std::wstring IconSourceForEntry(const std::wstring& entry);
 
 // Loads a shell icon at the given pixel size. Returns false if nothing could be loaded.
 bool LoadIcon(const std::wstring& parsingName, int px, IconPixels& out);
+// An icon handle's pixels (premultiplied BGRA); the handle stays the caller's.
+bool PixelsFromIcon(HICON icon, IconPixels& out);
 
 // Starts an entry on a background thread so nothing ever stalls.
 void LaunchAsync(const std::wstring& entry);

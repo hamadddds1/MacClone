@@ -139,6 +139,19 @@ void Config::Load() {
     showWifi = ReadBool(path, L"MenuBar", L"ShowWifi", true);
     showVolume = ReadBool(path, L"MenuBar", L"ShowVolume", true);
     showNowPlaying = ReadBool(path, L"MenuBar", L"ShowNowPlaying", true);
+    trayIcons = ReadBool(path, L"MenuBar", L"TrayIcons", false);
+    trayHidden.clear();
+    {
+        std::wstring list = ReadStr(path, L"MenuBar", L"TrayHidden", L"");
+        size_t start = 0;
+        while (start <= list.size()) {
+            size_t end = list.find(L'|', start);
+            if (end == std::wstring::npos) end = list.size();
+            std::wstring item = list.substr(start, end - start);
+            if (!item.empty()) trayHidden.push_back(item);
+            start = end + 1;
+        }
+    }
     menuBarGlass = ReadBool(path, L"MenuBar", L"Glass", true);
     deviceHud = ReadBool(path, L"MenuBar", L"DeviceHud", true);
 
@@ -242,6 +255,15 @@ void Config::Save() const {
     WriteBool(path, L"MenuBar", L"ShowWifi", showWifi);
     WriteBool(path, L"MenuBar", L"ShowVolume", showVolume);
     WriteBool(path, L"MenuBar", L"ShowNowPlaying", showNowPlaying);
+    WriteBool(path, L"MenuBar", L"TrayIcons", trayIcons);
+    {
+        std::wstring list;
+        for (const auto& e : trayHidden) {
+            if (!list.empty()) list += L"|";
+            list += e;
+        }
+        WriteStr(path, L"MenuBar", L"TrayHidden", list);
+    }
     WriteBool(path, L"MenuBar", L"Glass", menuBarGlass);
     WriteBool(path, L"MenuBar", L"DeviceHud", deviceHud);
 

@@ -2,10 +2,12 @@
 
 #include "media.h"
 #include "bt.h"
+#include "taskbar.h"
 
 #include "apps.h"
 #include "settings.h"
 
+#include <algorithm>
 #include <thread>
 
 using namespace ui;
@@ -13,6 +15,7 @@ using namespace ui;
 namespace {
 const float kBarH = 26.0f;
 const UINT_PTR kClockTimer = 7;
+const UINT_PTR kTrayFoldTimer = 8; // the shown hidden tray icons fold away again
 
 const wchar_t* kDaysId[] = {L"Min", L"Sen", L"Sel", L"Rab", L"Kam", L"Jum", L"Sab"};
 const wchar_t* kDaysEn[] = {L"Sun", L"Mon", L"Tue", L"Wed", L"Thu", L"Fri", L"Sat"};
@@ -52,7 +55,7 @@ bool IsDesktop(HWND h) {
 bool taskbar_like(HWND h) {
     wchar_t cls[64] = {};
     GetClassNameW(h, cls, 64);
-    return !lstrcmpiW(cls, L"Shell_TrayWnd") || !lstrcmpiW(cls, L"Shell_SecondaryTrayWnd");
+    return (!lstrcmpiW(cls, L"Shell_TrayWnd") || !lstrcmpiW(cls, L"Shell_SecondaryTrayWnd")) && !taskbar::IsOurTray(h);
 }
 } // namespace
 
@@ -231,6 +234,12 @@ const int kPopVolume = 80001, kPopBattery = 80002, kPopWifi = 80003, kPopMusic =
 } // namespace
 
 LRESULT MenuBar::HandleMore(UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_TIMER && w == kTrayFoldTimer) {
+        KillTimer(hwnd_, kTrayFoldTimer);
+        trayOpen_ = false;
+        Repaint();
+        return 0;
+    }
     if (m == WM_TIMER && w == kClockTimer) {
         const std::wstring c = ClockText();
         if (c != clock_) {
@@ -374,9 +383,41 @@ void MenuBar::DrawUI(ID2D1DeviceContext* dc) {
             }
         }
     }
+    // Other apps' tray icons, right to left in the order they came. The ones moved behind the arrow
+    // show only while it is open.
+    trayShown_ = 0;
+    size_t hiddenCount = 0;
+    const bool trayOn = c.trayIcons && !tray_.empty();
+    if (trayOn) {
+        const uint64_t dg = Gfx::Get().Generation();
+        for (size_t i = 0; i < tray_.size(); ++i) {
+            TrayIcon& t = tray_[i];
+            t.r = {};
+            if (t.hidden) ++hiddenCount;
+            if (t.hidden && !trayOpen_) continue;
+            if (rx - 26 < x + 24) break; // no room left beside the menus
+            const int id = kBarTrayIcon0 + static_cast<int>(i);
+            const float appear = Spring(90000 + id, 1.0f, 20.0f, 0.7f);
+            t.r = slot(id, 24);
+            if (!t.bmp || t.bmpGen != t.item.gen || t.devGen != dg) {
+                t.bmp = Gfx::Get().MakeBitmap(t.item.icon);
+                t.bmpGen = t.item.gen;
+                t.devGen = dg;
+            }
+            if (t.bmp) {
+                const D2D1_RECT_F g = Scaled(D2D1::RectF(t.r.left + 4, 5, t.r.left + 20, 21), 0.6f + 0.4f * appear);
+                dc->DrawBitmap(t.bmp.Get(), g, (t.hidden ? 0.85f : 1.0f) * mc::Clamp(appear, 0, 1), D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+            }
+            ++trayShown_;
+        }
+    }
     {
         const D2D1_RECT_F r = slot(kBarTray, 24);
-        GChevron(dc, D2D1::RectF(r.left + 5, 6, r.left + 19, 20), Alpha(fg, 0.9f), 2);
+        // With hidden tray icons, the arrow shows or folds them, and flips (with a pop) to say which.
+        const bool open = trayOn && trayOpen_;
+        const float k = Pop(80030, open ? 1 : 0);
+        const D2D1_RECT_F g = Scaled(D2D1::RectF(r.left + 5, 6, r.left + 19, 20), k);
+        GChevron(dc, g, Alpha(fg, 0.9f), open ? 0 : 2);
     }
 }
 
@@ -411,9 +452,19 @@ void MenuBar::OnClick(int id) {
     case kBarMusic:
         App::Get().ToggleMusic(false);
         return;
-    case kBarTray:
-        App::Get().PeekTray();
+    case kBarTray: {
+        const Config& c = App::Get().Cfg();
+        bool anyHidden = false;
+        for (const auto& t : tray_) anyHidden |= t.hidden;
+        if (c.trayIcons && anyHidden) {
+            trayOpen_ = !trayOpen_;
+            if (trayOpen_) SetTimer(hwnd_, kTrayFoldTimer, 15000, nullptr);
+            Repaint();
+        } else {
+            App::Get().PeekTray();
+        }
         return;
+    }
     case kBarWifi:
         OpenWifiMenu();
         return;
@@ -421,8 +472,57 @@ void MenuBar::OnClick(int id) {
         OpenBatteryMenu();
         return;
     default:
+        if (id >= kBarTrayIcon0) {
+            ClickTray(id, tray::Mouse::Left);
+            return;
+        }
         OpenTitle(id);
     }
+}
+
+void MenuBar::OnRightClick(int id) {
+    if (id >= kBarTrayIcon0) ClickTray(id, tray::Mouse::Right);
+}
+
+void MenuBar::ClickTray(int id, tray::Mouse m) {
+    const size_t i = static_cast<size_t>(id - kBarTrayIcon0);
+    if (i >= tray_.size()) return;
+    TrayIcon& t = tray_[i];
+    // Alt+click moves an icon behind the arrow (or back), like Command-dragging on a Mac.
+    if (m == tray::Mouse::Left && GetKeyState(VK_MENU) < 0) {
+        Config& c = App::Get().Cfg();
+        auto it = std::find(c.trayHidden.begin(), c.trayHidden.end(), t.item.key);
+        if (it == c.trayHidden.end()) c.trayHidden.push_back(t.item.key);
+        else c.trayHidden.erase(it);
+        App::Get().SaveConfig();
+        OnTray();
+        return;
+    }
+    const POINT at = ToScreen((t.r.left + t.r.right) / 2, kBarH);
+    tray::Click(t.item, m, at);
+}
+
+void MenuBar::OnTray() {
+    const Config& c = App::Get().Cfg();
+    std::vector<tray::Item> items = tray::Items();
+    std::vector<TrayIcon> next;
+    next.reserve(items.size());
+    for (auto& it : items) {
+        TrayIcon t;
+        // Keep the bitmap of an icon that did not change.
+        for (auto& old : tray_)
+            if (old.item.key == it.key && old.item.gen == it.gen) {
+                t.bmp = old.bmp;
+                t.bmpGen = old.bmpGen;
+                t.devGen = old.devGen;
+            }
+        t.hidden = std::find(c.trayHidden.begin(), c.trayHidden.end(), it.key) != c.trayHidden.end();
+        t.item = std::move(it);
+        next.push_back(std::move(t));
+    }
+    // Icons fill leftward in the order they came, so a new one shows up at the left, like on a Mac.
+    tray_ = std::move(next);
+    Repaint();
 }
 
 void MenuBar::OpenTitle(int id) {

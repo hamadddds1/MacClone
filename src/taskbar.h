@@ -21,5 +21,11 @@ bool KeepHidden();
 void PeekTray();
 // True for Windows taskbar windows.
 bool IsTaskbarWindow(HWND hwnd);
+// The window title of MacClone's own stand-in tray (tray.h), which shares the taskbar's class name.
+constexpr wchar_t kOurTrayTitle[] = L"MacClone Tray";
+// True for MacClone's own stand-in tray window.
+bool IsOurTray(HWND hwnd);
+// Explorer's main taskbar window (never MacClone's stand-in), or null.
+HWND ExplorerTray();
 
 } // namespace taskbar

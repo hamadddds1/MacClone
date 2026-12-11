@@ -57,6 +57,7 @@ enum : UINT {
     WM_MC_MEDIA,                   // the playing song, its art or its state changed
     WM_MC_UPDATE,                  // the updater's phase or download progress changed
     WM_MC_BT,                      // Bluetooth devices changed (bt.h)
+    WM_MC_TRAY,                    // other apps' tray icons changed (tray.h)
 };
 
 // Commands sent between MacClone processes (wParam of WM_MC_COMMAND).

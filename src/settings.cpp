@@ -1,4 +1,6 @@
 #include "settings.h"
+
+#include "tray.h"
 #include "updater.h"
 #include "notify.h"
 #include "menu.h"
@@ -1017,6 +1019,32 @@ void SettingsWindow::PageMenuBar(ID2D1DeviceContext* dc) {
     ToggleRow(dc, kIdW + 21, mc::T(L"Baterai", L"Battery"), L"", c.showBattery);
     ToggleRow(dc, kIdW + 22, mc::T(L"Volume", L"Volume"), L"", c.showVolume);
     ToggleRow(dc, kIdW + 23, mc::T(L"Musik yang diputar", L"Now Playing"), mc::T(L"Muncul saat ada musik, klik untuk kontrol", L"Shows while music plays; click for controls"), c.showNowPlaying);
+    Heading(dc, mc::T(L"Ikon app lain", L"Other apps' icons"));
+    ToggleRow(dc, kIdW + 30, mc::T(L"Tampilkan ikon tray app lain (uji coba)", L"Show other apps' tray icons (experimental)"),
+              mc::T(L"Ikon di samping jam Windows pindah ke menu bar. Alt+klik ikon untuk menyembunyikannya di balik panah.",
+                    L"The icons by the Windows clock move to the menu bar. Alt+click one to tuck it behind the arrow."),
+              c.trayIcons);
+    if (c.trayIcons) {
+        // The icon manager: every app icon, shown in the bar or tucked behind the arrow.
+        const auto items = tray::Items();
+        if (items.empty()) {
+            Note(dc, mc::T(L"Belum ada ikon. App yang baru dibuka akan muncul di sini.", L"No icons yet. Apps you open will show up here."));
+        }
+        int n = 0;
+        for (const auto& it : items) {
+            if (n >= 40) break;
+            auto pos = std::find(c.trayHidden.begin(), c.trayHidden.end(), it.key);
+            bool shown = pos == c.trayHidden.end();
+            const bool was = shown;
+            std::wstring name = it.tip.empty() ? it.exe : it.tip;
+            ToggleRow(dc, kIdW + 100 + n, name, it.exe.empty() ? L"" : it.exe, shown);
+            if (shown != was) {
+                if (shown) c.trayHidden.erase(pos);
+                else c.trayHidden.push_back(it.key);
+            }
+            ++n;
+        }
+    }
 }
 
 void SettingsWindow::PageLauncher(ID2D1DeviceContext* dc) {

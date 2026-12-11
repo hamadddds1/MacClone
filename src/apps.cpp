@@ -195,6 +195,8 @@ bool SystemListIcon(const std::wstring& parsingName, int px, IconPixels& out) {
 
 namespace apps {
 
+bool PixelsFromIcon(HICON icon, IconPixels& out) { return icon && HIconToPixels(icon, out); }
+
 bool IsOwnWindow(HWND h) {
     wchar_t cls[64] = {};
     GetClassNameW(h, cls, 64);

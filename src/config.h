@@ -65,6 +65,8 @@ struct Config {
     bool showWifi = true;
     bool showVolume = true;
     bool showNowPlaying = true;  // a music icon while something plays; opens the music popup
+    bool trayIcons = false;      // other apps' tray icons in the menu bar (tray.h); experimental
+    std::vector<std::wstring> trayHidden; // tray icon keys moved behind the arrow
     bool menuBarGlass = true;    // false: fully see-through like macOS Tahoe
     bool deviceHud = true;       // a card when headphones or other Bluetooth devices connect
 

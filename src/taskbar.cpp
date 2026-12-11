@@ -22,7 +22,7 @@ void WriteDword(const wchar_t* name, DWORD v) {
     RegCloseKey(key);
 }
 
-HWND MainTray() { return FindWindowW(L"Shell_TrayWnd", nullptr); }
+HWND MainTray() { return taskbar::ExplorerTray(); }
 
 UINT GetState() {
     APPBARDATA abd = {};
@@ -49,7 +49,7 @@ template <typename Fn> void ForEachTray(Fn fn) {
         [](HWND h, LPARAM lp) -> BOOL {
             wchar_t cls[32] = {};
             GetClassNameW(h, cls, 32);
-            if (!lstrcmpW(cls, L"Shell_TrayWnd") || !lstrcmpW(cls, L"Shell_SecondaryTrayWnd"))
+            if ((!lstrcmpW(cls, L"Shell_TrayWnd") || !lstrcmpW(cls, L"Shell_SecondaryTrayWnd")) && !taskbar::IsOurTray(h))
                 (*reinterpret_cast<Ctx*>(lp)->fn)(h);
             return TRUE;
         },
@@ -62,8 +62,21 @@ DWORD g_peekUntil = 0;
 
 namespace taskbar {
 
+bool IsOurTray(HWND hwnd) {
+    wchar_t title[32] = {};
+    GetWindowTextW(hwnd, title, 32);
+    return !lstrcmpW(title, kOurTrayTitle);
+}
+
+HWND ExplorerTray() {
+    HWND h = nullptr;
+    while ((h = FindWindowExW(nullptr, h, L"Shell_TrayWnd", nullptr)) != nullptr)
+        if (!IsOurTray(h)) return h;
+    return nullptr;
+}
+
 bool IsTaskbarWindow(HWND hwnd) {
-    if (!hwnd) return false;
+    if (!hwnd || IsOurTray(hwnd)) return false;
     wchar_t cls[32] = {};
     GetClassNameW(hwnd, cls, 32);
     return !lstrcmpW(cls, L"Shell_TrayWnd") || !lstrcmpW(cls, L"Shell_SecondaryTrayWnd");

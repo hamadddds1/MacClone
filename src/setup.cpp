@@ -5,6 +5,7 @@
 #include "guard.h"
 #include "imm.h"
 #include "recovery.h"
+#include "taskbar.h"
 
 #include <shlobj.h>
 #include <shobjidl.h>
@@ -243,7 +244,7 @@ int DeleteScheduledTasks(std::vector<std::wstring>* removed) {
 }
 
 bool taskbar_hidden_check() {
-    HWND t = FindWindowW(L"Shell_TrayWnd", nullptr);
+    HWND t = taskbar::ExplorerTray();
     return t && !IsWindowVisible(t);
 }
 
