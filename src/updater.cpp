@@ -519,6 +519,12 @@ std::wstring CleanNotes(const std::wstring& md0) {
     std::wstring out;
     bool blank = true;
     for (auto& l : lines) {
+        // A bullet that opens with a whole sentence in bold ("- **Fixed X.** Details…") keeps just that
+        // sentence: the card is small, and the release page has the details.
+        if (l.rfind(L"• **", 0) == 0) {
+            const size_t close = l.find(L"**", 4);
+            if (close != std::wstring::npos && close > 4 && (l[close - 1] == L'.' || l[close - 1] == L'!')) l.erase(close + 2);
+        }
         // Light Markdown: **bold**, `code`, [text](link) become plain text.
         std::wstring s;
         for (size_t i = 0; i < l.size(); ++i) {

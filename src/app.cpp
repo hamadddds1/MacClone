@@ -875,6 +875,8 @@ void App::SelfTestStep() {
                     L"update: GitHub release with the embedded manifest is read" + (ok ? L"" : L" (" + err + L")"));
             t.Check(r.notes == L"• Updates itself: checks GitHub and restarts.\n• Copy fixed, see docs",
                     L"update: release notes become plain text (" + r.notes + L")");
+            const std::wstring lead = CleanNotes(L"- **Fixed the dock.** Long details\n  that go on.\n- Plain item");
+            t.Check(lead == L"• Fixed the dock.\n• Plain item", L"update: a bullet with a bold first sentence keeps just that sentence (" + lead + L")");
             std::string bad = gh;
             bad.replace(bad.find("\"digest\":\"sha256:") + 17, 1, "b");
             t.Check(!ParseFeed(bad, true, r, err), L"update: a checksum that disagrees with GitHub's is refused");
