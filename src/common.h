@@ -58,6 +58,7 @@ enum : UINT {
     WM_MC_UPDATE,                  // the updater's phase or download progress changed
     WM_MC_BT,                      // Bluetooth devices changed (bt.h)
     WM_MC_TRAY,                    // other apps' tray icons changed (tray.h)
+    WM_MC_OCR,                     // Live Text finished reading (lParam: ocr::Result*, receiver deletes)
 };
 
 // Commands sent between MacClone processes (wParam of WM_MC_COMMAND).
@@ -83,6 +84,10 @@ struct Screen {
     HMONITOR handle;
 };
 std::vector<Screen> Screens();
+
+// Puts text on the clipboard. True only when it is really there (another app may hold the
+// clipboard for a moment, so opening it is tried a few times).
+bool CopyToClipboard(HWND owner, const std::wstring& text);
 
 inline double Now() {
     static LARGE_INTEGER freq = [] {

@@ -161,7 +161,7 @@ LRESULT ImmSurface::Handle(UINT m, WPARAM w, LPARAM l) {
         break;
     case WM_SETCURSOR:
         if (LOWORD(l) == HTCLIENT) {
-            SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+            SetCursor(Cursor());
             return TRUE;
         }
         break;

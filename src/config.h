@@ -80,6 +80,7 @@ struct Config {
     bool quickLook = true;       // Space in File Explorer previews the selected file
     bool stageManager = false;
     bool tileKeys = true;        // Ctrl+Alt+Left/Right/Enter/Down tile the window in front
+    bool liveText = true;        // Win+Shift+T: drag over the screen to copy the text in it
     bool widgets = true;         // clock, calendar, batteries and music on the desktop
     bool widgetsLeft = false;    // in the top-left corner instead of the top-right
     bool widgetClock = true, widgetCalendar = true, widgetBatteries = true, widgetMusic = true;   // one app in front, recent apps in a strip on the left

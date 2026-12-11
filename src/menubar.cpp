@@ -726,10 +726,10 @@ std::vector<MenuItem> MenuBar::GenericMenu(int which) {
             App::Get().ShowAlert(mc::T(L"Pintasan MacClone", L"MacClone shortcuts"),
                                  mc::T(L"Alt+Spasi: cari app dan file\nAlt+Tab: pindah app\nCtrl+Alt+↑: Mission Control\n"
                                        L"Spasi di File Explorer: Quick Look\nCtrl+Alt+← →: jendela setengah layar\nCtrl+Alt+Enter: isi layar\n"
-                                       L"Ctrl+Alt+↓: ukuran sebelumnya\nCtrl+Alt+Shift+M: berhenti darurat, taskbar Windows langsung balik",
+                                       L"Ctrl+Alt+↓: ukuran sebelumnya\nWin+Shift+T: salin teks dari layar (Live Text)\nCtrl+Alt+Shift+M: berhenti darurat, taskbar Windows langsung balik",
                                        L"Alt+Space: search apps and files\nAlt+Tab: switch apps\nCtrl+Alt+↑: Mission Control\n"
                                        L"Space in File Explorer: Quick Look\nCtrl+Alt+← →: window on half the screen\nCtrl+Alt+Enter: fill the screen\n"
-                                       L"Ctrl+Alt+↓: previous size\nCtrl+Alt+Shift+M: emergency stop, the Windows taskbar comes back"),
+                                       L"Ctrl+Alt+↓: previous size\nWin+Shift+T: copy text from the screen (Live Text)\nCtrl+Alt+Shift+M: emergency stop, the Windows taskbar comes back"),
                                  {L"OK"}, nullptr);
         }));
         break;

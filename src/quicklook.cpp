@@ -1,6 +1,7 @@
 #include "quicklook.h"
 #include "app.h"
 #include "apps.h"
+#include "ocr.h"
 #include "switcher.h"
 
 #include <exdisp.h>
@@ -363,6 +364,7 @@ void QuickLook::Present(ql::Preview&& p) {
     bmp_.Reset();
     bmpBrush_.Reset();
     scroll_ = 0;
+    textState_ = kTextIdle;
     Place();
     switcher::SetQuickLookOpen(true);
     if (!was) {
@@ -387,7 +389,32 @@ void QuickLook::DropCaches() {
     mono_.Reset();
 }
 
+void QuickLook::OnTextRead(const ocr::Result& r) {
+    if (textState_ != kTextReading) return; // another picture is shown by now
+    textAt_ = mc::Now();
+    if (!r.ok) {
+        textState_ = kTextFailed;
+        App::Get().Toast(L"Live Text", r.error);
+    } else if (r.text.empty()) {
+        textState_ = kTextNone;
+    } else {
+        textState_ = mc::CopyToClipboard(Hwnd(), r.text) ? kTextCopied : kTextFailed;
+    }
+    Repaint();
+}
+
+bool QuickLook::ExtraAnimating() {
+    // Keep drawing while a "Copied" label waits to turn back into "Copy Text".
+    return textState_ >= kTextCopied && mc::Now() - textAt_ < 2.6;
+}
+
 void QuickLook::OnClick(int id) {
+    if (id == kIdCopyText && textState_ != kTextReading && pv_.kind == ql::Preview::Image && !pv_.px.Empty()) {
+        textState_ = kTextReading;
+        ocr::ReadAsync(pv_.px, App::Get().Hwnd(), WM_MC_OCR, ocr::kTagQuickLook);
+        Repaint();
+        return;
+    }
     if (id == kIdClose) Close();
     if (id == kIdOpen && !pv_.path.empty()) {
         apps::OpenAsync(pv_.path);
@@ -423,6 +450,22 @@ void QuickLook::DrawUI(ID2D1DeviceContext* dc) {
         const bool bh = HitArea(kIdOpen, br);
         FillRR(dc, br, 13, Alpha(th.text, bh ? 0.16f : 0.09f));
         Text(dc, label, Inset(br, 10, 0), 12.5f, th.text, kCenter, DWRITE_FONT_WEIGHT_MEDIUM);
+        right = br.left - 10;
+    }
+    if (pv_.kind == ql::Preview::Image && ocr::Available()) {
+        if (textState_ >= kTextCopied && FrameTime() - textAt_ > 2.5) textState_ = kTextIdle;
+        static const wchar_t* const kLabels[][2] = {{L"Salin Teks", L"Copy Text"},
+                                                    {L"Membaca\u2026", L"Reading\u2026"},
+                                                    {L"Tersalin", L"Copied"},
+                                                    {L"Tidak Ada Teks", L"No Text"},
+                                                    {L"Gagal Membaca", L"Couldn't Read"}};
+        const std::wstring label = mc::T(kLabels[textState_][0], kLabels[textState_][1]);
+        const float lw = Measure(label, 12.5f, DWRITE_FONT_WEIGHT_MEDIUM).width + 24;
+        const D2D1_RECT_F br = D2D1::RectF(right - lw, bar.top + 9, right, bar.top + 35);
+        const bool bh = HitArea(kIdCopyText, br);
+        const bool done = textState_ == kTextCopied;
+        FillRR(dc, br, 13, done ? th.accent : Alpha(th.text, bh ? 0.16f : 0.09f));
+        Text(dc, label, Inset(br, 10, 0), 12.5f, done ? th.onAccent : th.text, kCenter, DWRITE_FONT_WEIGHT_MEDIUM);
         right = br.left - 10;
     }
     const float nameL = xr.right + 12, half = std::max(0.0f, std::min((bar.left + bar.right) / 2 - nameL, right - (bar.left + bar.right) / 2));

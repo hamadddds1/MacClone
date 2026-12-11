@@ -10,6 +10,10 @@
 
 #include <atomic>
 
+namespace ocr {
+struct Result;
+}
+
 namespace ql {
 struct Preview {
     enum Kind { None, Image, Text, Thumb, Icon, Folder } kind = None;
@@ -39,10 +43,13 @@ public:
     // Explorer's selection may have moved (arrow keys): follow it shortly.
     void Follow();
     void ForegroundChanged(HWND h);
+    // Live Text: the text of the picture shown was read (after "Copy Text").
+    void OnTextRead(const ocr::Result& r);
 
     // Self-test: loads at once (no worker) and opens.
     bool OpenNowForTest(const std::wstring& path);
     ql::Preview::Kind KindForTest() const { return pv_.kind; }
+    int TextStateForTest() const { return textState_; }
 
 protected:
     void DrawUI(ID2D1DeviceContext* dc) override;
@@ -50,12 +57,17 @@ protected:
     void OnWheel(float notches) override;
     void DropCaches() override;
     void OnHidden() override;
+    bool ExtraAnimating() override;
     LRESULT HandleMore(UINT m, WPARAM w, LPARAM l) override;
 
 private:
     void Present(ql::Preview&& p);
     void Place();
-    enum : int { kIdClose = 1, kIdOpen = 2, kIdBody = 3 };
+    enum : int { kIdClose = 1, kIdOpen = 2, kIdBody = 3, kIdCopyText = 4 };
+    // "Copy Text" on a picture: idle, reading, copied, no text, failed.
+    enum : int { kTextIdle, kTextReading, kTextCopied, kTextNone, kTextFailed };
+    int textState_ = kTextIdle;
+    double textAt_ = 0;
     ql::Preview pv_;
     ComPtr<ID2D1Bitmap1> bmp_;
     uint64_t bmpGen_ = 0;

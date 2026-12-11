@@ -39,6 +39,8 @@ protected:
     // Areas (DIPs) that drag the whole window, like a title bar. MacClone moves the window itself
     // (not Windows' move loop), so it keeps drawing while dragged and the glass follows at once.
     virtual bool DragsWindow(float /*x*/, float /*y*/) { return false; }
+    // The mouse pointer over the window (an arrow unless a window wants another).
+    virtual HCURSOR Cursor() { return LoadCursorW(nullptr, IDC_ARROW); }
     virtual void OnWindowMoved() {}
 
     // Registers a clickable area (DIPs). Returns true while the mouse is over it.

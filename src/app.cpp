@@ -28,6 +28,8 @@
 #include "stage.h"
 #include "widgets.h"
 #include "tile.h"
+#include "ocr.h"
+#include "picker.h"
 
 #include <dbt.h>
 #include <psapi.h>
@@ -47,6 +49,7 @@ const wchar_t kShellClass[] = L"MacClone.Shell";
 const int kHotkeyLauncher = 1;
 const int kHotkeyMission = 2;
 const int kHotkeyTile0 = 10; // left, right, fill, back: 10..13
+const int kHotkeyLiveText = 14;
 const UINT_PTR kTimerPeek = 1, kTimerBench = 2, kTimerIdleTest = 3, kTimerStartBench = 4, kTimerSnapshot = 6, kTimerSelfTest = 7;
 // After a screenshot key: how long captures see MacClone, then how long until the live glass
 // takes a new picture (so it never blurs a picture of MacClone itself).
@@ -244,7 +247,7 @@ std::vector<bt::Device> TestDevices() {
 const wchar_t* kSnapStages[] = {L"desktop",        L"controlcenter",  L"calendar",       L"calendar-open",  L"logomenu",       L"appmenu",        L"launcher-search", L"spotlight-settings", L"spotlight-convert", L"launcher-chrome",
                                 L"launcher-grid",  L"settings-modules", L"settings-look", L"settings-dock",  L"settings-notify", L"settings-winanim",
                                 L"settings-system", L"settings-about", L"banner",        L"alert",          L"intro-hello",
-                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"switcher", L"quicklook-image", L"quicklook-text", L"stage", L"widgets", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
+                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"switcher", L"quicklook-image", L"quicklook-text", L"livetext", L"stage", L"widgets", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
 
 const wchar_t* kPhaseNames[6] = {L"Dock: pointer sweeps (magnify)", L"Control Center + calendar open/close",
                                  L"Launcher grid: page slides",     L"Settings: page and module changes",
@@ -467,7 +470,8 @@ void App::Shutdown() {
     if (hwnd_) {
         UnregisterHotKey(hwnd_, kHotkeyLauncher);
         for (int i = 0; i < 4; ++i) UnregisterHotKey(hwnd_, kHotkeyTile0 + i);
-    UnregisterHotKey(hwnd_, kHotkeyMission);
+        UnregisterHotKey(hwnd_, kHotkeyLiveText);
+        UnregisterHotKey(hwnd_, kHotkeyMission);
         DeregisterShellHookWindow(hwnd_);
     }
     if (fgHook_) UnhookWinEvent(fgHook_);
@@ -501,6 +505,7 @@ void App::Shutdown() {
     mission_.reset();
     switcher_.reset();
     quicklook_.reset();
+    picker_.reset();
     stage_.reset(); // brings back every window it set aside
     widgets_.reset();
     cal_.reset();
@@ -1300,6 +1305,73 @@ void App::SelfTestStep() {
             t.Check(hid && back && tray::Items().empty(), L"tray: icons hide, come back and go away when their app says");
             t.Check(!taskbar::IsTaskbarWindow(nullptr) && taskbar::ExplorerTray() != hwnd_, L"tray: MacClone never mistakes itself for the taskbar");
         }
+        // 29. Live Text: the picture helpers, the frozen-screen picker (a drag gives the right pixels,
+        //     a click in colour mode the right colour), reading fails politely where Windows can't
+        //     read text, and a result lands on the clipboard.
+        {
+            const bool scale = ocr::ScaleFor(300, 40, 4000) == 3 && ocr::ScaleFor(1200, 800, 4000) == 2 &&
+                               ocr::ScaleFor(3000, 100, 4000) == 1 && ocr::ScaleFor(5000, 10, 4000) == 0 && ocr::ScaleFor(0, 5, 4000) == 0;
+            IconPixels two;
+            two.w = two.h = 2;
+            two.px = {0, 0, 0, 255, 200, 200, 200, 255, 200, 200, 200, 255, 0, 0, 0, 255};
+            const IconPixels big = ocr::Enlarge(two, 2);
+            const bool enlarge = big.w == 4 && big.h == 4 && big.px[0] == 0 && big.px[(3 * 4 + 3) * 4] == 0 &&
+                                 big.px[3 * 4] == 200 && big.px[(1 * 4 + 1) * 4] > 0 && big.px[(1 * 4 + 1) * 4] < 200;
+            const bool join = ocr::JoinLines({L"  Hello world ", L"", L"   ", L"second"}) == L"Hello world\nsecond";
+            t.Check(scale && enlarge && join, L"Live Text: small areas are enlarged smoothly and lines are joined");
+
+            IconPixels shot;
+            shot.w = 200;
+            shot.h = 100;
+            shot.px.resize(200 * 100 * 4);
+            for (int y = 0; y < 100; ++y)
+                for (int x = 0; x < 200; ++x) {
+                    uint8_t* q = &shot.px[(static_cast<size_t>(y) * 200 + x) * 4];
+                    q[0] = static_cast<uint8_t>(x), q[1] = static_cast<uint8_t>(y), q[2] = 7, q[3] = 255;
+                }
+            const RECT mon = {1000, 50, 1200, 150};
+            ScreenPicker* pk = Picker();
+            ScreenPicker::Pick got;
+            int calls = 0;
+            bool region = false, color = false, cancel = false;
+            if (pk) {
+                pk->StartForTest(shot, mon, ScreenPicker::Mode::Region, L"test", [&](const ScreenPicker::Pick& p) { got = p, ++calls; });
+                const float s = pk->Scale();
+                pk->DragForTest(POINT{static_cast<LONG>(150 * s), static_cast<LONG>(80 * s)}, POINT{static_cast<LONG>(10 * s), static_cast<LONG>(20 * s)});
+                region = calls == 1 && got.ok && !pk->IsOpen() && got.img.w == static_cast<int>(std::lround(150 * s)) - static_cast<int>(std::lround(10 * s)) &&
+                         got.screen.left == mon.left + std::lround(10 * s) && got.img.px[0] == static_cast<uint8_t>(std::lround(10 * s));
+                pk->StartForTest(shot, mon, ScreenPicker::Mode::Color, L"", [&](const ScreenPicker::Pick& p) { got = p, ++calls; });
+                pk->PointForTest(POINT{37, 64});
+                color = calls == 2 && got.ok && got.color == RGB(7, 64, 37);
+                pk->StartForTest(shot, mon, ScreenPicker::Mode::Region, L"", [&](const ScreenPicker::Pick& p) { got = p, ++calls; });
+                pk->Cancel();
+                cancel = calls == 3 && !got.ok && !pk->IsOpen();
+            }
+            const RECT sp = capture::Span(POINT{5, 9}, POINT{2, 1});
+            const IconPixels edge = capture::Crop(shot, RECT{190, 90, 260, 140});
+            const bool helpers = sp.left == 2 && sp.top == 1 && sp.right == 5 && sp.bottom == 9 && edge.w == 10 && edge.h == 10;
+            t.Check(region && color && cancel && helpers, L"Live Text: the screen picker returns the dragged area, the clicked colour, or nothing on Esc");
+
+            const ocr::Result r = ocr::Read(two);
+            const bool polite = r.ok || !r.error.empty();
+            auto* fake = new ocr::Result();
+            fake->ok = true;
+            fake->text = L"MacClone Live Text \u2713";
+            fake->tag = ocr::kTagLiveText;
+            OnLiveTextRead(fake);
+            std::wstring clip;
+            if (OpenClipboard(hwnd_)) {
+                if (HANDLE hd = GetClipboardData(CF_UNICODETEXT))
+                    if (const wchar_t* p = static_cast<const wchar_t*>(GlobalLock(hd))) {
+                        clip = p;
+                        GlobalUnlock(hd);
+                    }
+                CloseClipboard();
+            }
+            t.Check(polite && clip == L"MacClone Live Text \u2713",
+                    L"Live Text: reading says why when Windows can't, and read text is copied to the clipboard");
+        }
+
         // 28. Window tiling: halves, quarters and fill leave an even margin; Center keeps the size;
         //     a window tiled and then sent back gets its own size again.
         {
@@ -1985,6 +2057,55 @@ void App::Notify(const std::wstring& title, const std::wstring& body) {
     if (banner_ && !sys::DoNotDisturb() && !game_) banner_->Push(title, body);
 }
 
+void App::Toast(const std::wstring& title, const std::wstring& body) {
+    if (banner_ && !game_) banner_->Push(title, body);
+}
+
+ScreenPicker* App::Picker() {
+    if (!picker_) {
+        picker_ = std::make_unique<ScreenPicker>();
+        if (!picker_->Create()) picker_.reset();
+    }
+    return picker_.get();
+}
+
+void App::StartLiveText() {
+    ScreenPicker* p = Picker();
+    if (!p || p->IsOpen()) return;
+    CloseTransientPanels();
+    p->Start(ScreenPicker::Mode::Region,
+             mc::T(L"Tarik kotak di atas teks untuk menyalinnya  \u00B7  Esc untuk batal", L"Drag over text to copy it  \u00B7  Esc to cancel"),
+             [this](const ScreenPicker::Pick& pick) {
+                 if (pick.ok) ocr::ReadAsync(pick.img, hwnd_, WM_MC_OCR, ocr::kTagLiveText);
+             });
+}
+
+void App::OnLiveTextRead(ocr::Result* r) {
+    std::unique_ptr<ocr::Result> own(r);
+    if (!r) return;
+    if (r->tag == ocr::kTagQuickLook) {
+        if (quicklook_) quicklook_->OnTextRead(*r);
+        return;
+    }
+    if (!r->ok) {
+        Toast(L"Live Text", r->error);
+        return;
+    }
+    if (r->text.empty()) {
+        Toast(L"Live Text", mc::T(L"Tidak ada teks di area itu. Coba area yang lebih besar.", L"No text in that area. Try a larger one."));
+        return;
+    }
+    if (!mc::CopyToClipboard(hwnd_, r->text)) {
+        Toast(L"Live Text", mc::T(L"Clipboard sedang dipakai app lain. Coba lagi.", L"Another app is holding the clipboard. Try again."));
+        return;
+    }
+    std::wstring preview = r->text;
+    for (auto& c : preview)
+        if (c == L'\n') c = L' ';
+    if (preview.size() > 120) preview = preview.substr(0, 117) + L"\u2026";
+    Toast(mc::T(L"Teks Disalin", L"Text Copied"), preview);
+}
+
 void App::ShowAlert(const std::wstring& title, const std::wstring& body, std::vector<std::wstring> buttons,
                     std::function<void(int)> onDone, bool warning) {
     alerts_.erase(std::remove_if(alerts_.begin(), alerts_.end(), [](const std::unique_ptr<Alert>& a) { return a->Done(); }), alerts_.end());
@@ -2041,6 +2162,9 @@ void App::RegisterHotkeys() {
         if (cfg_.tileKeys && !RegisterHotKey(hwnd_, kHotkeyTile0 + i, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, tileKeys[i]))
             mc::Log(L"A window tiling shortcut is taken by another app");
     }
+    UnregisterHotKey(hwnd_, kHotkeyLiveText);
+    if (cfg_.liveText && !RegisterHotKey(hwnd_, kHotkeyLiveText, MOD_WIN | MOD_SHIFT | MOD_NOREPEAT, 'T'))
+        mc::Log(L"The Live Text shortcut (Win+Shift+T) is taken by another app");
 }
 
 void App::SetStageManager(bool on) {
@@ -2306,7 +2430,11 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
             HWND fg = GetForegroundWindow();
             if (!fg || apps::IsOwnWindow(fg)) fg = lastApp_;
             tile::Apply(fg, where[w - kHotkeyTile0]);
-        }
+        } else if (w == kHotkeyLiveText && !game_)
+            StartLiveText();
+        return 0;
+    case WM_MC_OCR:
+        OnLiveTextRead(reinterpret_cast<ocr::Result*>(l));
         return 0;
     case WM_INPUT:
         OnRawInput(l);
@@ -2432,10 +2560,11 @@ static const wchar_t* ModuleName(Surface* s) {
     GetClassNameW(s->Hwnd(), cls, 48);
     // Names are static strings so the overlay's per-module table never allocates per frame.
     static const wchar_t* names[] = {L"dock", L"menubar", L"controlcenter", L"calendar", L"launcher", L"settings", L"menu",
-                                     L"banner", L"alert", L"intro", L"perf", L"macchat", L"widgets", L"other"};
+                                     L"banner", L"alert", L"intro", L"perf", L"macchat", L"widgets", L"picker", L"other"};
     const wchar_t* classes[] = {L"MacClone.Dock",     L"MacClone.MenuBar", L"MacClone.ControlCenter", L"MacClone.Calendar",
                                 L"MacClone.Launcher", L"MacClone.Settings", L"MacClone.Menu",         L"MacClone.Banner",
-                                L"MacClone.Alert",    L"MacClone.Intro",   L"MacClone.Perf",          L"MacClone.MacChat", L"MacClone.Widgets"};
+                                L"MacClone.Alert",    L"MacClone.Intro",   L"MacClone.Perf",          L"MacClone.MacChat", L"MacClone.Widgets",
+                                L"MacClone.Picker"};
     for (size_t i = 0; i < std::size(classes); ++i)
         if (!wcsncmp(cls, classes[i], wcslen(classes[i]))) return names[i];
     return names[std::size(classes)];
@@ -2816,6 +2945,7 @@ void App::SnapshotStep() {
     if (MusicOpen()) music_->Close();
     if (updateCard_ && updateCard_->Visible()) updateCard_->Show(false);
     if (deviceHud_ && deviceHud_->Visible()) deviceHud_->Show(false);
+    if (picker_ && picker_->IsOpen()) picker_->Cancel();
 
     ++g_snap.stage;
     while (!g_snap.only.empty() && g_snap.stage < static_cast<int>(std::size(kSnapStages)) &&
@@ -2909,7 +3039,57 @@ void App::SnapshotStep() {
         else
             WriteTestText(f, "# Shopping list\n\n- Eggs (12)\n- Coffee beans, the dark roast\n- Oat milk\n- Bread\n\n## For Saturday\n\n"
                              "- Charcoal\n- Corn, 6 ears\n- Lemons\n\t- one for the fish\n\nRemember: the shop closes at 9 on Saturdays.\n");
+        if (st == L"quicklook-image") ocr::SetAvailableForTest(true); // shows "Copy Text" even where Windows can't read
         quicklook_->OpenNowForTest(f);
+    }
+    if (st == L"livetext") {
+        // A frozen "screen" with a page of text, and a drag over part of it.
+        const RECT m = MonitorRect();
+        const int w = m.right - m.left, h = m.bottom - m.top;
+        IconPixels shot;
+        HDC screen = GetDC(nullptr), mem = CreateCompatibleDC(screen);
+        BITMAPINFO bi = {};
+        bi.bmiHeader = {sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB};
+        void* bits = nullptr;
+        if (HBITMAP dib = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0)) {
+            HGDIOBJ old = SelectObject(mem, dib);
+            RECT all = {0, 0, w, h};
+            HBRUSH bg = CreateSolidBrush(RGB(86, 118, 168));
+            FillRect(mem, &all, bg);
+            DeleteObject(bg);
+            RECT page = {w / 2 - 420, 120, w / 2 + 420, h - 140};
+            FillRect(mem, &page, static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
+            HFONT title = CreateFontW(-34, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+            HFONT body = CreateFontW(-19, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+            SetBkMode(mem, TRANSPARENT);
+            SetTextColor(mem, RGB(28, 28, 30));
+            SelectObject(mem, title);
+            RECT tr = {page.left + 60, page.top + 60, page.right - 60, page.top + 110};
+            DrawTextW(mem, L"Trip to Bandung", -1, &tr, DT_LEFT | DT_SINGLELINE);
+            SelectObject(mem, body);
+            const wchar_t* lines[] = {L"Train leaves Gambir at 08:15, platform 3.", L"Hotel: check in after 14:00, booking code K7Q2M.",
+                                      L"Dinner on Saturday at 19:30, table for four.", L"Bring: charger, jacket, umbrella.",
+                                      L"Back on Sunday, the 17:40 train."};
+            for (int i = 0; i < 5; ++i) {
+                RECT lr = {page.left + 60, page.top + 140 + i * 40, page.right - 60, page.top + 172 + i * 40};
+                DrawTextW(mem, lines[i], -1, &lr, DT_LEFT | DT_SINGLELINE);
+            }
+            DeleteObject(title);
+            DeleteObject(body);
+            GdiFlush();
+            shot.w = w;
+            shot.h = h;
+            shot.px.assign(static_cast<uint8_t*>(bits), static_cast<uint8_t*>(bits) + static_cast<size_t>(w) * h * 4);
+            for (size_t i = 3; i < shot.px.size(); i += 4) shot.px[i] = 255;
+            SelectObject(mem, old);
+            DeleteObject(dib);
+            if (ScreenPicker* pk = Picker()) {
+                pk->StartForTest(shot, m, ScreenPicker::Mode::Region, L"", nullptr);
+                pk->ShowDragForTest(POINT{page.left + 44, page.top + 126}, POINT{page.right - 150, page.top + 300});
+            }
+        }
+        DeleteDC(mem);
+        ReleaseDC(nullptr, screen);
     }
     if (st == L"switcher" && switcher_) {
         std::vector<AppSwitcher::Entry> es;

@@ -14,6 +14,10 @@ class Launcher;
 class MissionControl;
 class AppSwitcher;
 class QuickLook;
+class ScreenPicker;
+namespace ocr {
+struct Result;
+}
 class StageManager;
 class DesktopWidgets;
 class SettingsWindow;
@@ -102,6 +106,10 @@ public:
     void ToggleLauncher(bool appsGrid = false);
     void OpenSettings(int page = -1);
     void OpenChat();
+    // Live Text: freeze the screen, drag over some text, and it is copied (Win+Shift+T).
+    void StartLiveText();
+    // The frozen-screen picker (made on first use), shared by Live Text, screenshots and the colour picker.
+    ScreenPicker* Picker();
     // The music popup, under the menu bar's music icon (or under Control Center).
     void ToggleMusic(bool fromControlCenter);
     bool MusicOpen() const;
@@ -115,6 +123,9 @@ public:
     void CheckForUpdates();
     void CloseTransientPanels(Surface* except = nullptr);
     void Notify(const std::wstring& title, const std::wstring& body);
+    // A short answer to something the user just did (Live Text copied): a banner only, not kept
+    // in Notification Center, shown even with Do Not Disturb on.
+    void Toast(const std::wstring& title, const std::wstring& body);
     // Notifications from other apps arrived (WM_MC_TOASTS).
     void OnToasts();
     // Hides or restores Windows' own banners to match the settings.
@@ -184,6 +195,7 @@ private:
     bool rawKeys_ = false;
     void OnForeground(HWND h);
     void CheckFullscreen();
+    void OnLiveTextRead(ocr::Result* r);
     void RegisterHotkeys();
     static void CALLBACK WinEventProc(HWINEVENTHOOK, DWORD ev, HWND h, LONG obj, LONG child, DWORD, DWORD);
     void ApplyModules();
@@ -239,6 +251,7 @@ private:
     std::unique_ptr<MissionControl> mission_;
     std::unique_ptr<AppSwitcher> switcher_;
     std::unique_ptr<QuickLook> quicklook_;
+    std::unique_ptr<ScreenPicker> picker_;
     std::unique_ptr<StageManager> stage_;
     std::unique_ptr<DesktopWidgets> widgets_;
     std::unique_ptr<SettingsWindow> settings_;

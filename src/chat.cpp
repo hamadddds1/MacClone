@@ -247,37 +247,6 @@ void GCompose(ID2D1DeviceContext* dc, const D2D1_RECT_F& b, D2D1_COLOR_F c) {
     Line(dc, D2D1::Point2F(b.left + w * 0.44f, b.top + w * 0.56f), D2D1::Point2F(b.right - w * 0.1f, b.top + w * 0.1f), c, w * 0.1f);
 }
 
-// Returns true only when the text is really on the clipboard. Another app (clipboard history,
-// a password manager) may hold the clipboard for a moment, so opening it is tried a few times.
-bool CopyToClipboard(HWND owner, const std::wstring& text) {
-    if (text.empty()) return false;
-    // Windows wants CR LF line breaks for pasting into most apps.
-    std::wstring s;
-    s.reserve(text.size() + 16);
-    for (wchar_t c : text) {
-        if (c == L'\r') continue;
-        if (c == L'\n') s += L'\r';
-        s += c;
-    }
-    bool open = false;
-    for (int i = 0; i < 10 && !(open = OpenClipboard(owner)); ++i) Sleep(15);
-    if (!open) return false;
-    bool ok = false;
-    if (EmptyClipboard()) {
-        const size_t bytes = (s.size() + 1) * sizeof(wchar_t);
-        if (HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
-            if (void* p = GlobalLock(g)) {
-                memcpy(p, s.c_str(), bytes);
-                GlobalUnlock(g);
-                ok = SetClipboardData(CF_UNICODETEXT, g) != nullptr;
-            }
-            if (!ok) GlobalFree(g);
-        }
-    }
-    CloseClipboard();
-    return ok;
-}
-
 float g_alpha = 1.0f; // the opacity of what is being drawn (fading rows)
 D2D1_COLOR_F C(D2D1_COLOR_F c) { return Alpha(c, g_alpha); }
 
@@ -610,7 +579,7 @@ std::wstring ChatWindow::FinalText(const Turn& t) const {
     return s;
 }
 
-bool ChatWindow::CopyText(const std::wstring& s) { return CopyToClipboard(hwnd_, s); }
+bool ChatWindow::CopyText(const std::wstring& s) { return mc::CopyToClipboard(hwnd_, s); }
 
 // What the Copy button under a reply copies: the answer, or when there is none (the reply
 // failed), the error, so the message can be pasted somewhere.

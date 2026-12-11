@@ -1100,6 +1100,10 @@ void SettingsWindow::PageLauncher(ID2D1DeviceContext* dc) {
               mc::T(L"Ctrl+Alt+← →: setengah layar, Ctrl+Alt+Enter: penuh, Ctrl+Alt+↓: ukuran sebelumnya",
                     L"Ctrl+Alt+← →: half the screen, Ctrl+Alt+Enter: fill, Ctrl+Alt+↓: previous size"),
               c.tileKeys);
+    ToggleRow(dc, kIdW + 29, L"Live Text",
+              mc::T(L"Win+Shift+T: tarik kotak di layar, teks di dalamnya langsung tersalin. Juga di Quick Look",
+                    L"Win+Shift+T: drag over the screen and the text in it is copied. Also in Quick Look"),
+              c.liveText);
     ToggleRow(dc, kIdW + 27, L"Stage Manager",
               mc::T(L"Satu app di tengah, app lain jadi gambar kecil di kiri. Bisa juga dari Control Center",
                     L"One app in the middle, the others as small pictures on the left. Also in Control Center"),
