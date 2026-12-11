@@ -6,17 +6,6 @@ namespace {
 
 bool FileExists(const std::wstring& p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
 
-// The profile APIs only write Unicode if the file already starts with a UTF-16 BOM.
-void EnsureUnicodeFile(const std::wstring& p) {
-    if (FileExists(p)) return;
-    HANDLE f = CreateFileW(p.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return;
-    const WORD bom = 0xFEFF;
-    DWORD written = 0;
-    WriteFile(f, &bom, sizeof(bom), &written, nullptr);
-    CloseHandle(f);
-}
-
 std::wstring ReadStr(const std::wstring& file, const wchar_t* sec, const wchar_t* key, const wchar_t* def) {
     std::vector<wchar_t> buf(4096);
     GetPrivateProfileStringW(sec, key, def, buf.data(), static_cast<DWORD>(buf.size()), file.c_str());
@@ -31,16 +20,75 @@ bool ReadBool(const std::wstring& file, const wchar_t* sec, const wchar_t* key, 
     return ReadInt(file, sec, key, def ? 1 : 0) != 0;
 }
 
-void WriteStr(const std::wstring& file, const wchar_t* sec, const wchar_t* key, const std::wstring& v) {
-    WritePrivateProfileStringW(sec, key, v.c_str(), file.c_str());
+// The settings are built in memory and written in one go, so a save is one small file write
+// instead of a rewrite of the whole file per key.
+struct IniOut {
+    std::vector<std::pair<std::wstring, std::vector<std::pair<std::wstring, std::wstring>>>> sections;
+
+    void Set(const wchar_t* sec, const wchar_t* key, std::wstring v) {
+        // A line break would end the value early and turn the rest into a stray line.
+        for (auto& ch : v)
+            if (ch == L'\r' || ch == L'\n') ch = L' ';
+        for (auto& s : sections)
+            if (s.first == sec) {
+                for (auto& kv : s.second)
+                    if (kv.first == key) {
+                        kv.second = std::move(v);
+                        return;
+                    }
+                s.second.emplace_back(key, std::move(v));
+                return;
+            }
+        sections.push_back({sec, {{key, std::move(v)}}});
+    }
+
+    std::wstring Text() const {
+        std::wstring out;
+        for (const auto& s : sections) {
+            out += L"[" + s.first + L"]\r\n";
+            for (const auto& kv : s.second) out += kv.first + L"=" + kv.second + L"\r\n";
+            out += L"\r\n";
+        }
+        return out;
+    }
+};
+
+void WriteStr(IniOut& ini, const wchar_t* sec, const wchar_t* key, const std::wstring& v) { ini.Set(sec, key, v); }
+
+void WriteInt(IniOut& ini, const wchar_t* sec, const wchar_t* key, int v) { ini.Set(sec, key, std::to_wstring(v)); }
+
+void WriteBool(IniOut& ini, const wchar_t* sec, const wchar_t* key, bool v) { ini.Set(sec, key, v ? L"1" : L"0"); }
+
+// Writes UTF-16 text with a byte-order mark (the profile APIs read Unicode only with one) and
+// makes sure it is on the disk before returning.
+bool WriteWholeFile(const std::wstring& p, const std::wstring& text) {
+    HANDLE f = CreateFileW(p.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    const WORD bom = 0xFEFF;
+    DWORD written = 0;
+    bool ok = WriteFile(f, &bom, sizeof(bom), &written, nullptr) && written == sizeof(bom);
+    const DWORD bytes = static_cast<DWORD>(text.size() * sizeof(wchar_t));
+    ok = ok && WriteFile(f, text.data(), bytes, &written, nullptr) && written == bytes;
+    ok = ok && FlushFileBuffers(f);
+    CloseHandle(f);
+    return ok;
 }
 
-void WriteInt(const std::wstring& file, const wchar_t* sec, const wchar_t* key, int v) {
-    WriteStr(file, sec, key, std::to_wstring(v));
-}
-
-void WriteBool(const std::wstring& file, const wchar_t* sec, const wchar_t* key, bool v) {
-    WriteInt(file, sec, key, v ? 1 : 0);
+// A settings file is good if it starts with the byte-order mark and has its first section.
+bool LooksWhole(const std::wstring& p) {
+    HANDLE f = CreateFileW(p.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER size = {};
+    GetFileSizeEx(f, &size);
+    bool ok = false;
+    if (size.QuadPart >= 4 && size.QuadPart < 4 * 1024 * 1024) {
+        std::wstring buf(static_cast<size_t>(size.QuadPart / 2), L'\0');
+        DWORD read = 0;
+        if (ReadFile(f, &buf[0], static_cast<DWORD>(buf.size() * 2), &read, nullptr) && read >= 4)
+            ok = buf[0] == 0xFEFF && buf.find(L"[General]") != std::wstring::npos;
+    }
+    CloseHandle(f);
+    return ok;
 }
 
 std::wstring EdgePath() {
@@ -79,6 +127,7 @@ bool LocaleUses24h() {
 
 void Config::Load() {
     path = mc::DataDir() + L"\\macclone.ini";
+    Recover(path);
     const bool firstRun = !FileExists(path);
 
     indonesian = ReadBool(path, L"General", L"Indonesian", false);
@@ -197,100 +246,134 @@ void Config::Load() {
     mc::SetIndonesian(indonesian);
 }
 
-void Config::Save() const {
-    EnsureUnicodeFile(path);
-    WriteBool(path, L"General", L"Indonesian", indonesian);
-    WriteInt(path, L"General", L"Theme", theme);
-    WriteBool(path, L"General", L"HideTaskbar", hideTaskbar);
-    WriteBool(path, L"General", L"FirstRunDone", firstRunDone);
-    WriteBool(path, L"General", L"ReduceMotion", reduceMotion);
-    WriteInt(path, L"General", L"Accent", accent);
-    WriteBool(path, L"General", L"HideInFullscreen", hideInFullscreen);
-    WriteBool(path, L"General", L"HideInGames", hideInGames);
+bool Config::Recover(const std::wstring& file) {
+    const std::wstring tmp = file + L".tmp", bak = file + L".bak";
+    DeleteFileW(tmp.c_str()); // a save that never finished
+    if (LooksWhole(file) || !LooksWhole(bak)) return false;
+    if (!CopyFileW(bak.c_str(), file.c_str(), FALSE)) return false;
+    mc::Log(L"Settings file was damaged; restored the last good copy");
+    return true;
+}
 
-    WriteBool(path, L"Modules", L"MenuBar", modMenuBar);
-    WriteBool(path, L"Modules", L"Dock", modDock);
-    WriteBool(path, L"Modules", L"ControlCenter", modControlCenter);
-    WriteBool(path, L"Modules", L"Launcher", modLauncher);
-    WriteStr(path, L"Look", L"Font", uiFont);
-    WriteBool(path, L"Modules", L"Notifications", modNotifications);
-    WriteBool(path, L"Notifications", L"OtherApps", notifyOtherApps);
-    WriteBool(path, L"Notifications", L"HideWindowsBanners", hideWindowsBanners);
-    WriteBool(path, L"Modules", L"HotCorners", modHotCorners);
-    WriteBool(path, L"Modules", L"PerformanceOverlay", modPerfOverlay);
-    WriteStr(path, L"MacChat", L"Opencode", chatOpencode);
-    WriteBool(path, L"Update", L"AutoCheck", updateAutoCheck);
-    WriteStr(path, L"Update", L"Skip", updateSkip);
-    WriteStr(path, L"Update", L"Feed", updateFeed);
+bool Config::Save() const {
+    IniOut ini; // filled below, then written to disk in one go
+    WriteBool(ini, L"General", L"Indonesian", indonesian);
+    WriteInt(ini, L"General", L"Theme", theme);
+    WriteBool(ini, L"General", L"HideTaskbar", hideTaskbar);
+    WriteBool(ini, L"General", L"FirstRunDone", firstRunDone);
+    WriteBool(ini, L"General", L"ReduceMotion", reduceMotion);
+    WriteInt(ini, L"General", L"Accent", accent);
+    WriteBool(ini, L"General", L"HideInFullscreen", hideInFullscreen);
+    WriteBool(ini, L"General", L"HideInGames", hideInGames);
+
+    WriteBool(ini, L"Modules", L"MenuBar", modMenuBar);
+    WriteBool(ini, L"Modules", L"Dock", modDock);
+    WriteBool(ini, L"Modules", L"ControlCenter", modControlCenter);
+    WriteBool(ini, L"Modules", L"Launcher", modLauncher);
+    WriteStr(ini, L"Look", L"Font", uiFont);
+    WriteBool(ini, L"Modules", L"Notifications", modNotifications);
+    WriteBool(ini, L"Notifications", L"OtherApps", notifyOtherApps);
+    WriteBool(ini, L"Notifications", L"HideWindowsBanners", hideWindowsBanners);
+    WriteBool(ini, L"Modules", L"HotCorners", modHotCorners);
+    WriteBool(ini, L"Modules", L"PerformanceOverlay", modPerfOverlay);
+    WriteStr(ini, L"MacChat", L"Opencode", chatOpencode);
+    WriteBool(ini, L"Update", L"AutoCheck", updateAutoCheck);
+    WriteStr(ini, L"Update", L"Skip", updateSkip);
+    WriteStr(ini, L"Update", L"Feed", updateFeed);
     {
         const wchar_t* keys[4] = {L"TopLeft", L"TopRight", L"BottomLeft", L"BottomRight"};
-        for (int i = 0; i < 4; ++i) WriteInt(path, L"HotCorners", keys[i], hotCorner[i]);
+        for (int i = 0; i < 4; ++i) WriteInt(ini, L"HotCorners", keys[i], hotCorner[i]);
     }
-    WriteInt(path, L"Glass", L"Mode", glass);
-    WriteBool(path, L"Glass", L"ShowInRecordings", showInRecordings);
-    WriteInt(path, L"Glass", L"Blur", blur);
-    WriteInt(path, L"Glass", L"Tint", tint);
+    WriteInt(ini, L"Glass", L"Mode", glass);
+    WriteBool(ini, L"Glass", L"ShowInRecordings", showInRecordings);
+    WriteInt(ini, L"Glass", L"Blur", blur);
+    WriteInt(ini, L"Glass", L"Tint", tint);
 
-    WriteInt(path, L"Dock", L"IconSize", iconSize);
-    WriteBool(path, L"Dock", L"Magnification", magnify);
-    WriteInt(path, L"Dock", L"MaxIconSize", maxIconSize);
-    WriteBool(path, L"Dock", L"AutoHide", autoHide);
-    WriteBool(path, L"Dock", L"Bounce", bounce);
-    WriteBool(path, L"Dock", L"ShowApps", showApps);
-    WriteBool(path, L"Dock", L"ShowDownloads", showDownloads);
-    WriteBool(path, L"Dock", L"ShowTrash", showTrash);
-    WriteBool(path, L"Dock", L"ClickFrontAppToMinimize", clickToMinimize);
-    WriteBool(path, L"Dock", L"ReserveSpace", reserveSpace);
-    WriteInt(path, L"Dock", L"Background", dockBg);
-    WriteStr(path, L"Dock", L"BackgroundGif", dockGif);
-    WriteInt(path, L"Dock", L"BackgroundAnimation", dockAnim);
-    WriteInt(path, L"Dock", L"BackgroundOpacity", dockBgOpacity);
-    WriteInt(path, L"Dock", L"BackgroundFps", dockBgFps);
-    WriteBool(path, L"Dock", L"BackgroundPauseOnBattery", dockBgPauseOnBattery);
+    WriteInt(ini, L"Dock", L"IconSize", iconSize);
+    WriteBool(ini, L"Dock", L"Magnification", magnify);
+    WriteInt(ini, L"Dock", L"MaxIconSize", maxIconSize);
+    WriteBool(ini, L"Dock", L"AutoHide", autoHide);
+    WriteBool(ini, L"Dock", L"Bounce", bounce);
+    WriteBool(ini, L"Dock", L"ShowApps", showApps);
+    WriteBool(ini, L"Dock", L"ShowDownloads", showDownloads);
+    WriteBool(ini, L"Dock", L"ShowTrash", showTrash);
+    WriteBool(ini, L"Dock", L"ClickFrontAppToMinimize", clickToMinimize);
+    WriteBool(ini, L"Dock", L"ReserveSpace", reserveSpace);
+    WriteInt(ini, L"Dock", L"Background", dockBg);
+    WriteStr(ini, L"Dock", L"BackgroundGif", dockGif);
+    WriteInt(ini, L"Dock", L"BackgroundAnimation", dockAnim);
+    WriteInt(ini, L"Dock", L"BackgroundOpacity", dockBgOpacity);
+    WriteInt(ini, L"Dock", L"BackgroundFps", dockBgFps);
+    WriteBool(ini, L"Dock", L"BackgroundPauseOnBattery", dockBgPauseOnBattery);
 
-    WriteBool(path, L"MenuBar", L"Clock24", clock24);
-    WriteBool(path, L"MenuBar", L"ShowSeconds", showSeconds);
-    WriteBool(path, L"MenuBar", L"ShowDay", showDay);
-    WriteBool(path, L"MenuBar", L"ShowDate", showDate);
-    WriteBool(path, L"MenuBar", L"ShowBattery", showBattery);
-    WriteBool(path, L"MenuBar", L"ShowWifi", showWifi);
-    WriteBool(path, L"MenuBar", L"ShowVolume", showVolume);
-    WriteBool(path, L"MenuBar", L"ShowNowPlaying", showNowPlaying);
-    WriteStr(path, L"Look", L"Display", display);
-    WriteBool(path, L"MenuBar", L"TrayIcons", trayIcons);
+    WriteBool(ini, L"MenuBar", L"Clock24", clock24);
+    WriteBool(ini, L"MenuBar", L"ShowSeconds", showSeconds);
+    WriteBool(ini, L"MenuBar", L"ShowDay", showDay);
+    WriteBool(ini, L"MenuBar", L"ShowDate", showDate);
+    WriteBool(ini, L"MenuBar", L"ShowBattery", showBattery);
+    WriteBool(ini, L"MenuBar", L"ShowWifi", showWifi);
+    WriteBool(ini, L"MenuBar", L"ShowVolume", showVolume);
+    WriteBool(ini, L"MenuBar", L"ShowNowPlaying", showNowPlaying);
+    WriteStr(ini, L"Look", L"Display", display);
+    WriteBool(ini, L"MenuBar", L"TrayIcons", trayIcons);
     {
         std::wstring list;
         for (const auto& e : trayHidden) {
             if (!list.empty()) list += L"|";
             list += e;
         }
-        WriteStr(path, L"MenuBar", L"TrayHidden", list);
+        WriteStr(ini, L"MenuBar", L"TrayHidden", list);
     }
-    WriteBool(path, L"MenuBar", L"Glass", menuBarGlass);
-    WriteBool(path, L"MenuBar", L"DeviceHud", deviceHud);
+    WriteBool(ini, L"MenuBar", L"Glass", menuBarGlass);
+    WriteBool(ini, L"MenuBar", L"DeviceHud", deviceHud);
 
-    WriteInt(path, L"Launcher", L"Hotkey", launcherHotkey);
-    WriteBool(path, L"Launcher", L"Calculator", calculator);
+    WriteInt(ini, L"Launcher", L"Hotkey", launcherHotkey);
+    WriteBool(ini, L"Launcher", L"Calculator", calculator);
 
-    WriteBool(path, L"WindowAnimation", L"Enabled", winAnim);
-    WriteBool(path, L"WindowAnimation", L"Warned", winAnimWarned);
-    WriteInt(path, L"WindowAnimation", L"Effect", winAnimEffect);
+    WriteBool(ini, L"WindowAnimation", L"Enabled", winAnim);
+    WriteBool(ini, L"WindowAnimation", L"Warned", winAnimWarned);
+    WriteInt(ini, L"WindowAnimation", L"Effect", winAnimEffect);
     {
         std::wstring list;
         for (const auto& e : winAnimExclude) {
             if (!list.empty()) list += L"|";
             list += e;
         }
-        WriteStr(path, L"WindowAnimation", L"Exclude", list);
+        WriteStr(ini, L"WindowAnimation", L"Exclude", list);
     }
-    WriteBool(path, L"Recovery", L"Watchdog", watchdog);
+    WriteBool(ini, L"Recovery", L"Watchdog", watchdog);
 
-    WritePrivateProfileStringW(L"Pinned", nullptr, nullptr, path.c_str()); // clear the section
-    WriteInt(path, L"Pinned", L"Count", static_cast<int>(pinned.size()));
+    WriteInt(ini, L"Pinned", L"Count", static_cast<int>(pinned.size()));
     for (size_t i = 0; i < pinned.size(); ++i) {
         std::wstring key = L"Item" + std::to_wstring(i + 1);
-        WriteStr(path, L"Pinned", key.c_str(), pinned[i]);
+        WriteStr(ini, L"Pinned", key.c_str(), pinned[i]);
     }
+
+    const std::wstring text = ini.Text();
+    const std::wstring& file = path;
+    if (text == lastSaved_ && LooksWhole(file)) return true;
+    const std::wstring tmp = file + L".tmp", bak = file + L".bak";
+    if (!WriteWholeFile(tmp, text)) {
+        DeleteFileW(tmp.c_str());
+        mc::Log(L"Settings: could not write %s (error %lu)", tmp.c_str(), GetLastError());
+        return false;
+    }
+    bool swapped = false;
+    if (LooksWhole(file)) {
+        // Keeps the old file as the backup and swaps the new one in, in one step.
+        swapped = ReplaceFileW(file.c_str(), tmp.c_str(), bak.c_str(), REPLACEFILE_IGNORE_MERGE_ERRORS, nullptr,
+                               nullptr) != FALSE;
+        if (!swapped) CopyFileW(file.c_str(), bak.c_str(), FALSE);
+    }
+    if (!swapped)
+        swapped = MoveFileExW(tmp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
+    if (!swapped) {
+        DeleteFileW(tmp.c_str());
+        mc::Log(L"Settings: could not replace %s (error %lu)", file.c_str(), GetLastError());
+        return false;
+    }
+    lastSaved_ = text;
+    return true;
 }
 
 namespace startup {

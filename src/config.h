@@ -95,7 +95,17 @@ struct Config {
     std::wstring path;
 
     void Load();
-    void Save() const;
+    // Writes the whole file to macclone.ini.tmp, flushes it to disk, then swaps it in, keeping the
+    // previous file as macclone.ini.bak. A crash or power cut mid-save leaves the old file whole.
+    // Returns false if the file could not be written.
+    bool Save() const;
+
+    // If the settings file is missing, empty or cut short but the backup is good, puts the backup
+    // back. Returns true if it did.
+    static bool Recover(const std::wstring& file);
+
+private:
+    mutable std::wstring lastSaved_; // skip the disk when nothing changed
 };
 
 namespace startup {

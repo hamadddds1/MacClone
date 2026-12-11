@@ -1142,6 +1142,39 @@ void App::SelfTestStep() {
             t.Check(hid && back && tray::Items().empty(), L"tray: icons hide, come back and go away when their app says");
             t.Check(!taskbar::IsTaskbarWindow(nullptr) && taskbar::ExplorerTray() != hwnd_, L"tray: MacClone never mistakes itself for the taskbar");
         }
+        // 16. Settings file: saved whole, a damaged file comes back from the backup, line breaks can't
+        // split a value.
+        {
+            const std::wstring dir = mc::DataDir() + L"\\selftest-ini";
+            CreateDirectoryW(dir.c_str(), nullptr);
+            Config c = cfg_;
+            c.path = dir + L"\\macclone.ini";
+            DeleteFileW(c.path.c_str());
+            DeleteFileW((c.path + L".bak").c_str());
+            c.uiFont = L"Inter";
+            const bool first = c.Save();
+            c.uiFont = L"Bad\r\nName=1";
+            c.pinned = {L"C:\\one.exe", L"C:\\two.exe"};
+            const bool second = c.Save();
+            wchar_t font[64] = {};
+            GetPrivateProfileStringW(L"Look", L"Font", L"", font, 64, c.path.c_str());
+            const int count = static_cast<int>(GetPrivateProfileIntW(L"Pinned", L"Count", 0, c.path.c_str()));
+            const bool bak = GetFileAttributesW((c.path + L".bak").c_str()) != INVALID_FILE_ATTRIBUTES;
+            const bool noTmp = GetFileAttributesW((c.path + L".tmp").c_str()) == INVALID_FILE_ATTRIBUTES;
+            t.Check(first && second && wcscmp(font, L"Bad  Name=1") == 0 && count == 2 && bak && noTmp,
+                    L"settings: saved in one piece with a backup");
+            // Cut the file short, as a power cut mid-write would.
+            HANDLE f = CreateFileW(c.path.c_str(), GENERIC_WRITE, 0, nullptr, TRUNCATE_EXISTING, 0, nullptr);
+            if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+            const bool restored = Config::Recover(c.path);
+            wchar_t fontAfter[64] = {};
+            GetPrivateProfileStringW(L"Look", L"Font", L"", fontAfter, 64, c.path.c_str());
+            t.Check(restored && wcscmp(fontAfter, L"Inter") == 0 && !Config::Recover(c.path),
+                    L"settings: a damaged file comes back from the backup");
+            DeleteFileW(c.path.c_str());
+            DeleteFileW((c.path + L".bak").c_str());
+            RemoveDirectoryW(dir.c_str());
+        }
         // 15. Screens: a screen picked in Settings that is not plugged in leaves MacClone on the main one.
         {
             const std::wstring keep = cfg_.display;
