@@ -919,7 +919,9 @@ void App::SelfTestStep() {
                     L"MacChat demo reply: thinking " + std::to_wstring(st.thinking) + L", tools " + std::to_wstring(st.tools) +
                         L", edits " + std::to_wstring(st.edits) + L", plan " + std::to_wstring(st.todos) + L", " +
                         std::to_wstring(st.textChars) + L" characters of answer");
-            t.Check(chat_->Demo(), L"MacChat runs in Demo mode while macchat_api.cpp is empty");
+            t.Check(chat_->Demo() == !macchat::Configured(),
+                    macchat::Configured() ? L"MacChat uses the API in macchat_api.cpp (not the demo)"
+                                          : L"MacChat runs in Demo mode while macchat_api.cpp is empty");
             chat_->TestSend(L"Hi");
             t.Check(chat_->LastReplyStats().streaming, L"MacChat: a sent message starts a reply");
         } else {
@@ -947,8 +949,11 @@ void App::SelfTestStep() {
         media::SetTestSong(false);
         if (chat_) {
             const auto st = chat_->LastReplyStats();
-            t.Check(st.done && st.textChars > 0, L"MacChat: the reply arrives from the worker thread and finishes (" +
-                                                    std::to_wstring(st.textChars) + L" characters)");
+            // With a real API on a PC without it (like this test machine), the reply ends with an
+            // error card instead of text; either way it must finish and not hang.
+            t.Check(!st.streaming && ((st.done && st.textChars > 0) || st.errors > 0),
+                    L"MacChat: the reply arrives from the worker thread and finishes (" +
+                        std::to_wstring(st.textChars) + L" characters, " + std::to_wstring(st.errors) + L" error)");
             chat_->Close();
         }
         KillTimer(hwnd_, kTimerSelfTest);

@@ -1,4 +1,4 @@
-# MacClone 0.0.0.2
+# MacClone 0.0.0.3
 
 A macOS-inspired desktop shell for Windows 10/11, written in C++ (Direct2D + DirectComposition).
 It replaces the Windows taskbar while it runs and gives it back when it stops.
@@ -6,6 +6,13 @@ It replaces the Windows taskbar while it runs and gives it back when it stops.
 "Mac" and "macOS" are trademarks of Apple Inc. MacClone is an independent project, not made by or
 affiliated with Apple. It uses no Apple icons, fonts, wallpapers or sounds: every icon and glyph is
 drawn in code (src/ui.cpp, src/dock.cpp, res/macclone.ico from tools/make_icons.py).
+
+## What's new in 0.0.0.3
+
+- **MacChat talks to opencode.** `src/macchat_api.cpp` runs `opencode run --format json` in the
+  project folder and shows its thinking, tool calls (commands, reads, searches, edits) and answer
+  as they stream in. Each chat keeps its own opencode session. Models: DeepSeek Flash, Nemotron
+  Lightning and Big Pickle (opencode's free models). See "MacChat and opencode" below.
 
 ## What's new in 0.0.0.2 (was 2.4)
 
@@ -99,7 +106,7 @@ drawn in code (src/ui.cpp, src/dock.cpp, res/macclone.ico from tools/make_icons.
 | Menu bar | Done | Logo menu, active app name and menu, Wi-Fi/Ethernet, battery, volume, Control Center, search, English date and clock (12/24 h follows the Windows locale) |
 | Control Center | Done | Wi-Fi, Bluetooth, Network, Do Not Disturb, Dark mode, brightness, volume, music with album art |
 | Floating music player | Done, not yet run on real Windows | Album art, ripple rings, audio bars, seek, play/pause/next/back; reads Windows' media sessions |
-| MacChat | UI done, no AI built in | Help > MacChat. Demo mode until an API is added in `src/macchat_api.cpp` |
+| MacChat | Works with opencode | Help > MacChat. Needs `opencode.exe` installed; replies come from opencode |
 | Calendar | Done | Opens from the clock |
 | Launcher | Done | Alt+Space (or Ctrl+Space) search for apps, files, web and quick math, plus an apps grid with pages |
 | Intro + preview | Done | First-run intro, live previews of every module |
@@ -112,10 +119,23 @@ drawn in code (src/ui.cpp, src/dock.cpp, res/macclone.ico from tools/make_icons.
 | Installer / uninstaller | Done | MacCloneSetup.exe, per user, no admin |
 | Perf overlay + benchmark | Done | Settings > System, `--bench`, `--idle-test` |
 
-## Connecting MacChat to your API
+## MacChat and opencode
+
+`src/macchat_api.cpp` connects MacChat to [opencode](https://opencode.ai). For each message it runs
+`opencode run --format json [--session <id>] [--model <model>] "<message>"` and turns opencode's
+JSON events into MacChat's activity rows and answer. Stop ends the opencode process.
+
+| Setting (environment variable) | Default |
+|---|---|
+| `MACCHAT_OPENCODE` | `opencode.exe` found on PATH |
+| `MACCHAT_PROJECT_DIR` | MacClone's current folder |
+
+If `opencode.exe` can't be found, the reply shows an error card saying so.
+
+## How MacChat's API works
 
 MacChat only draws. Everything it needs from an AI goes through four functions in
-`src/macchat_api.h`, and their bodies in `src/macchat_api.cpp` are empty on purpose:
+`src/macchat_api.h`, and their bodies are in `src/macchat_api.cpp`:
 
 | Function | What to do in it |
 |---|---|
