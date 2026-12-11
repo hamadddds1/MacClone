@@ -852,4 +852,33 @@ std::vector<InstalledApp> IndexAppsFolder() {
     return out;
 }
 
+// The window that holds the desktop's icons (Progman, or the WorkerW that took them over).
+static HWND DesktopLayer() {
+    HWND found = nullptr;
+    EnumWindows(
+        [](HWND h, LPARAM l) -> BOOL {
+            if (FindWindowExW(h, nullptr, L"SHELLDLL_DefView", nullptr)) {
+                *reinterpret_cast<HWND*>(l) = h;
+                return FALSE;
+            }
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&found));
+    return found ? found : FindWindowW(L"Progman", nullptr);
+}
+
+void SinkToDesktop(HWND h) {
+    if (!h) return;
+    const UINT f = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+    SetWindowPos(h, HWND_NOTOPMOST, 0, 0, 0, 0, f);
+    HWND desk = DesktopLayer();
+    if (!desk) {
+        SetWindowPos(h, HWND_BOTTOM, 0, 0, 0, 0, f);
+        return;
+    }
+    HWND above = GetWindow(desk, GW_HWNDPREV);
+    if (above == h) return;
+    SetWindowPos(h, above ? above : HWND_TOP, 0, 0, 0, 0, f);
+}
+
 } // namespace apps

@@ -890,6 +890,19 @@ void SettingsWindow::PageLook(ID2D1DeviceContext* dc) {
                   mc::T(L"Live lalu memakai blur wallpaper", L"Live glass then blurs the wallpaper"), c.showInRecordings);
     SliderRow(dc, kIdW + 30, mc::T(L"Kekuatan blur", L"Blur strength"), c.blur, 4, 60);
     SliderRow(dc, kIdW + 31, mc::T(L"Warna kaca", L"Glass tint"), c.tint, 0, 100, L"%");
+    Heading(dc, mc::T(L"Widget desktop", L"Desktop widgets"));
+    ToggleRow(dc, kIdW + 60, mc::T(L"Tampilkan widget", L"Show widgets"),
+              mc::T(L"Di desktop, di bawah semua jendela", L"On the desktop, under every window"), c.widgets);
+    if (c.widgets) {
+        int side = c.widgetsLeft ? 0 : 1;
+        ChoiceRow(dc, kIdW + 61, mc::T(L"Posisi", L"Position"), {mc::T(L"Kiri atas", L"Top left"), mc::T(L"Kanan atas", L"Top right")}, side);
+        c.widgetsLeft = side == 0;
+        ToggleRow(dc, kIdW + 62, mc::T(L"Jam", L"Clock"), L"", c.widgetClock);
+        ToggleRow(dc, kIdW + 63, mc::T(L"Kalender", L"Calendar"), L"", c.widgetCalendar);
+        ToggleRow(dc, kIdW + 64, mc::T(L"Baterai", L"Batteries"), mc::T(L"Laptop dan perangkat Bluetooth", L"Laptop and Bluetooth devices"),
+                  c.widgetBatteries);
+        ToggleRow(dc, kIdW + 65, mc::T(L"Musik", L"Music"), L"", c.widgetMusic);
+    }
     Heading(dc, mc::T(L"Gerak", L"Motion"));
     ToggleRow(dc, kIdW + 40, mc::T(L"Kurangi gerakan", L"Reduce motion"),
               mc::T(L"Animasi lebih pendek, background dock berhenti", L"Shorter animations, the dock background stops"), c.reduceMotion);

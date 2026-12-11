@@ -213,6 +213,12 @@ void Config::Load() {
     switcher = ReadBool(path, L"Switcher", L"On", true);
     quickLook = ReadBool(path, L"QuickLook", L"On", true);
     stageManager = ReadBool(path, L"Stage", L"On", false);
+    widgets = ReadBool(path, L"Widgets", L"On", true);
+    widgetsLeft = ReadBool(path, L"Widgets", L"Left", false);
+    widgetClock = ReadBool(path, L"Widgets", L"Clock", true);
+    widgetCalendar = ReadBool(path, L"Widgets", L"Calendar", true);
+    widgetBatteries = ReadBool(path, L"Widgets", L"Batteries", true);
+    widgetMusic = ReadBool(path, L"Widgets", L"Music", true);
 
     winAnim = ReadBool(path, L"WindowAnimation", L"Enabled", false);
     winAnimWarned = ReadBool(path, L"WindowAnimation", L"Warned", false);
@@ -341,6 +347,12 @@ bool Config::Save() const {
     WriteBool(ini, L"Switcher", L"On", switcher);
     WriteBool(ini, L"QuickLook", L"On", quickLook);
     WriteBool(ini, L"Stage", L"On", stageManager);
+    WriteBool(ini, L"Widgets", L"On", widgets);
+    WriteBool(ini, L"Widgets", L"Left", widgetsLeft);
+    WriteBool(ini, L"Widgets", L"Clock", widgetClock);
+    WriteBool(ini, L"Widgets", L"Calendar", widgetCalendar);
+    WriteBool(ini, L"Widgets", L"Batteries", widgetBatteries);
+    WriteBool(ini, L"Widgets", L"Music", widgetMusic);
 
     WriteBool(ini, L"WindowAnimation", L"Enabled", winAnim);
     WriteBool(ini, L"WindowAnimation", L"Warned", winAnimWarned);

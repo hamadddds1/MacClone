@@ -26,6 +26,7 @@
 #include "switcher.h"
 #include "quicklook.h"
 #include "stage.h"
+#include "widgets.h"
 
 #include <dbt.h>
 #include <psapi.h>
@@ -241,7 +242,7 @@ std::vector<bt::Device> TestDevices() {
 const wchar_t* kSnapStages[] = {L"desktop",        L"controlcenter",  L"calendar",       L"calendar-open",  L"logomenu",       L"appmenu",        L"launcher-search", L"spotlight-settings", L"spotlight-convert", L"launcher-chrome",
                                 L"launcher-grid",  L"settings-modules", L"settings-look", L"settings-dock",  L"settings-notify", L"settings-winanim",
                                 L"settings-system", L"settings-about", L"banner",        L"alert",          L"intro-hello",
-                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"switcher", L"quicklook-image", L"quicklook-text", L"stage", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
+                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"switcher", L"quicklook-image", L"quicklook-text", L"stage", L"widgets", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
 
 const wchar_t* kPhaseNames[6] = {L"Dock: pointer sweeps (magnify)", L"Control Center + calendar open/close",
                                  L"Launcher grid: page slides",     L"Settings: page and module changes",
@@ -498,6 +499,7 @@ void App::Shutdown() {
     switcher_.reset();
     quicklook_.reset();
     stage_.reset(); // brings back every window it set aside
+    widgets_.reset();
     cal_.reset();
     cc_.reset();
     dock_.reset();
@@ -567,6 +569,15 @@ void App::ApplyModules() {
     } else if (stage_) {
         stage_.reset();
     }
+    if (cfg_.widgets) {
+        if (!widgets_) {
+            widgets_ = std::make_unique<DesktopWidgets>();
+            if (!widgets_->Create()) widgets_.reset();
+        }
+        if (widgets_) widgets_->Configure();
+    } else if (widgets_) {
+        widgets_.reset();
+    }
     if (cfg_.modNotifications && !banner_) {
         banner_ = std::make_unique<Banner>();
         if (!banner_->Create()) banner_.reset();
@@ -596,7 +607,7 @@ void App::ApplyModules() {
     if (!wantAnim) winanim_.reset();
     media::SetNotifyWindow(hwnd_);
     // The menu bar's music icon needs to know when something plays.
-    media::Background(cfg_.modMenuBar && cfg_.showNowPlaying);
+    media::Background((cfg_.modMenuBar && cfg_.showNowPlaying) || (cfg_.widgets && cfg_.widgetMusic));
     // Other apps' tray icons, only while the menu bar shows them.
     if (cfg_.modMenuBar && cfg_.trayIcons && !g_test.on && !g_snap.on) tray::Start(hwnd_);
     else if (tray::Running()) tray::Stop();
@@ -1286,6 +1297,27 @@ void App::SelfTestStep() {
             t.Check(hid && back && tray::Items().empty(), L"tray: icons hide, come back and go away when their app says");
             t.Check(!taskbar::IsTaskbarWindow(nullptr) && taskbar::ExplorerTray() != hwnd_, L"tray: MacClone never mistakes itself for the taskbar");
         }
+        // 27. Desktop widgets: the grid and the month pages are right, and all four show.
+        {
+            const auto g = widgets::Grid(4, 2, 10, 20, 100, 8);
+            const bool grid = g.size() == 4 && g[1].left == 118 && g[2].top == 128 && g[3].right == 218;
+            const auto dec = widgets::MonthCells(2026, 12, true);  // 1 Dec 2026 is a Tuesday
+            const auto decSun = widgets::MonthCells(2026, 12, false);
+            const auto feb = widgets::MonthCells(2026, 2, false);  // 1 Feb 2026 is a Sunday
+            const auto leap = widgets::MonthCells(2028, 2, true);
+            const bool month = dec.size() == 35 && dec[0] == 0 && dec[1] == 1 && dec[31] == 31 && decSun.size() == 35 && decSun[2] == 1 &&
+                               feb.size() == 28 && feb[0] == 1 && leap.size() % 7 == 0 &&
+                               std::count_if(leap.begin(), leap.end(), [](int d) { return d > 0; }) == 29;
+            t.Check(grid && month, L"Widgets: two to a row, and each month starts on the right weekday");
+            DesktopWidgets dw;
+            bool shown = false;
+            if (dw.Create()) {
+                dw.Configure();
+                shown = dw.ShownForTest() == (cfg_.widgetClock + cfg_.widgetCalendar + cfg_.widgetBatteries + cfg_.widgetMusic) &&
+                        dw.Visible() == (dw.ShownForTest() > 0);
+            }
+            t.Check(shown, L"Widgets: the ones turned on show on the desktop");
+        }
         // 26. Stage Manager: turning it on keeps the front app and sends the others to the strip;
         //     a click on a card swaps; another app coming to the front swaps; off brings all back.
         {
@@ -1798,6 +1830,7 @@ void App::OnUpdate() {
 void App::OnBluetooth() {
     if (cc_) cc_->OnBluetooth();
     if (bar_) bar_->OnStatus(); // headphones in place of the speaker
+    if (widgets_) widgets_->OnBluetooth();
     for (const bt::Change& c : bt::TakeChanges()) {
         mc::Log(L"Bluetooth: %ls %ls", c.dev.name.c_str(), c.connected ? L"connected" : L"disconnected");
         if (!cfg_.deviceHud || game_ || (fullscreen_ && !g_test.on && !g_snap.on)) continue;
@@ -2006,6 +2039,7 @@ void App::OnForeground(HWND h) {
     if (!h || apps::IsOwnWindow(h)) return;
     if (quicklook_) quicklook_->ForegroundChanged(h);
     if (stage_) stage_->ForegroundChanged(h);
+    if (widgets_) widgets_->KeepDown();
     tray::KeepOnTop();
     lastApp_ = h;
     if (bar_) bar_->OnForeground(h);
@@ -2166,6 +2200,7 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
     case WM_MC_STATUS:
         if (bar_) bar_->OnStatus();
         if (cc_) cc_->OnStatus();
+        if (widgets_) widgets_->OnStatus();
         return 0;
     case WM_MC_NETWORKS:
         if (bar_) bar_->OnNetworks();
@@ -2210,6 +2245,7 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
         if (cc_) cc_->OnMedia();
         if (music_) music_->OnMedia();
         if (bar_) bar_->OnMedia();
+        if (widgets_) widgets_->OnMedia();
         return 0;
     case WM_MC_COMMAND:
         switch (w) {
@@ -2350,10 +2386,10 @@ static const wchar_t* ModuleName(Surface* s) {
     GetClassNameW(s->Hwnd(), cls, 48);
     // Names are static strings so the overlay's per-module table never allocates per frame.
     static const wchar_t* names[] = {L"dock", L"menubar", L"controlcenter", L"calendar", L"launcher", L"settings", L"menu",
-                                     L"banner", L"alert", L"intro", L"perf", L"macchat", L"other"};
+                                     L"banner", L"alert", L"intro", L"perf", L"macchat", L"widgets", L"other"};
     const wchar_t* classes[] = {L"MacClone.Dock",     L"MacClone.MenuBar", L"MacClone.ControlCenter", L"MacClone.Calendar",
                                 L"MacClone.Launcher", L"MacClone.Settings", L"MacClone.Menu",         L"MacClone.Banner",
-                                L"MacClone.Alert",    L"MacClone.Intro",   L"MacClone.Perf",          L"MacClone.MacChat"};
+                                L"MacClone.Alert",    L"MacClone.Intro",   L"MacClone.Perf",          L"MacClone.MacChat", L"MacClone.Widgets"};
     for (size_t i = 0; i < std::size(classes); ++i)
         if (!wcsncmp(cls, classes[i], wcslen(classes[i]))) return names[i];
     return names[std::size(classes)];
@@ -2790,6 +2826,14 @@ void App::SnapshotStep() {
             if (!mission_->Create()) mission_.reset();
         }
         if (mission_) mission_->OpenForTest(wins);
+    }
+    if (st == L"widgets" && widgets_) {
+        SYSTEMTIME t = {};
+        GetLocalTime(&t);
+        t.wHour = 10;
+        t.wMinute = 9;
+        t.wSecond = 30;
+        widgets_->SetTimeForTest(&t);
     }
     if (st == L"stage") {
         // A few stand-in apps with real apps' icons; the first stays in front.

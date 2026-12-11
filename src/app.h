@@ -15,6 +15,7 @@ class MissionControl;
 class AppSwitcher;
 class QuickLook;
 class StageManager;
+class DesktopWidgets;
 class SettingsWindow;
 class ChatWindow;
 class MusicPanel;
@@ -239,6 +240,7 @@ private:
     std::unique_ptr<AppSwitcher> switcher_;
     std::unique_ptr<QuickLook> quicklook_;
     std::unique_ptr<StageManager> stage_;
+    std::unique_ptr<DesktopWidgets> widgets_;
     std::unique_ptr<SettingsWindow> settings_;
     std::unique_ptr<ChatWindow> chat_;
     std::unique_ptr<MusicPanel> music_; // made the first time it opens

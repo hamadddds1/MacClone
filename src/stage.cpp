@@ -26,20 +26,6 @@ void ShowWin(HWND h, int cmd) {
     else ShowWindowAsync(h, cmd);
 }
 
-// The window that holds the desktop's icons (Progman, or the WorkerW that took them over).
-HWND DesktopLayer() {
-    HWND found = nullptr;
-    EnumWindows(
-        [](HWND h, LPARAM l) -> BOOL {
-            if (FindWindowExW(h, nullptr, L"SHELLDLL_DefView", nullptr)) {
-                *reinterpret_cast<HWND*>(l) = h;
-                return FALSE;
-            }
-            return TRUE;
-        },
-        reinterpret_cast<LPARAM>(&found));
-    return found ? found : FindWindowW(L"Progman", nullptr);
-}
 } // namespace
 
 namespace stage {
@@ -311,16 +297,7 @@ void StageManager::Place() {
 
 void StageManager::SinkToDesktop() {
     raised_ = false;
-    HWND desk = DesktopLayer();
-    SetWindowPos(hwnd_, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-    if (!desk) {
-        SetWindowPos(hwnd_, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        return;
-    }
-    // Just above the desktop's icons: every app window covers it.
-    HWND above = GetWindow(desk, GW_HWNDPREV);
-    if (above == hwnd_) return;
-    SetWindowPos(hwnd_, above ? above : HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    apps::SinkToDesktop(hwnd_);
 }
 
 void StageManager::Raise() {

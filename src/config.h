@@ -78,7 +78,10 @@ struct Config {
     bool calculator = true;
     bool switcher = true;        // Mac-style Alt+Tab (big app icons); games keep Windows' own
     bool quickLook = true;       // Space in File Explorer previews the selected file
-    bool stageManager = false;   // one app in front, recent apps in a strip on the left
+    bool stageManager = false;
+    bool widgets = true;         // clock, calendar, batteries and music on the desktop
+    bool widgetsLeft = false;    // in the top-left corner instead of the top-right
+    bool widgetClock = true, widgetCalendar = true, widgetBatteries = true, widgetMusic = true;   // one app in front, recent apps in a strip on the left
     bool spotlightFiles = true;  // the search also finds files in the user's folders
 
     // Window animations (off until the user turns them on after a warning)
