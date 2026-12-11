@@ -3,6 +3,7 @@
 #include "tile.h"
 
 #include "media.h"
+#include "stats.h"
 #include "bt.h"
 #include "taskbar.h"
 
@@ -18,6 +19,7 @@ namespace {
 const float kBarH = 26.0f;
 const UINT_PTR kClockTimer = 7;
 const UINT_PTR kTrayFoldTimer = 8; // the shown hidden tray icons fold away again
+const UINT_PTR kStatsTimer = 9;    // system stats, every 2 seconds while shown
 
 const wchar_t* kDaysId[] = {L"Min", L"Sen", L"Sel", L"Rab", L"Kam", L"Jum", L"Sab"};
 const wchar_t* kDaysEn[] = {L"Sun", L"Mon", L"Tue", L"Wed", L"Thu", L"Fri", L"Sat"};
@@ -242,6 +244,18 @@ LRESULT MenuBar::HandleMore(UINT m, WPARAM w, LPARAM l) {
         Repaint();
         return 0;
     }
+    if (m == WM_TIMER && w == kStatsTimer) {
+        if (!App::Get().Cfg().barStats || suppressed_) {
+            KillTimer(hwnd_, kStatsTimer);
+            statsTimer_ = false;
+            return 0;
+        }
+        // Redraw only when a shown number changes.
+        const std::wstring before = StatsKey();
+        stats::Poll();
+        if (StatsKey() != before) Repaint();
+        return 0;
+    }
     if (m == WM_TIMER && w == kClockTimer) {
         const std::wstring c = ClockText();
         if (c != clock_) {
@@ -295,7 +309,9 @@ void MenuBar::DrawUI(ID2D1DeviceContext* dc) {
         Text(dc, appName_, Inset(r, 10, 0), 13.5f, fg, ui::kLeft, DWRITE_FONT_WEIGHT_BOLD);
         x = r.right;
     }
-    const float leftLimit = W * 0.58f;
+    float leftLimit = W * 0.58f;
+    // The Dynamic Island sits in the middle while music plays: the menus stop before it.
+    if (c.island && media::Current().playing) leftLimit = std::min(leftLimit, W / 2 - 108);
     for (size_t i = 0; i < titles_.size(); ++i) {
         const float tw = Measure(titles_[i].text, 13.5f).width;
         if (x + tw + 18 > leftLimit) break;
@@ -372,6 +388,31 @@ void MenuBar::DrawUI(ID2D1DeviceContext* dc) {
         else if (state == 3) GWifiLevel(dc, g, fg, 0, -1, true);
         else if (wifiJoining_) GWifiLevel(dc, g, fg, 0, std::fmod(static_cast<float>(FrameTime()) * 0.9f, 1.0f), false);
         else GWifiLevel(dc, g, fg, Spring(kLvlWifi, st.wifiConnected ? static_cast<float>(st.wifiBars) : 0.0f, 12.0f, 1.0f), -1, false);
+    }
+    // System stats: processor and memory stacked, then the network speed if asked for.
+    if (c.barStats) {
+        if (!statsTimer_) {
+            stats::Poll();
+            SetTimer(hwnd_, kStatsTimer, 2000, nullptr);
+            statsTimer_ = true;
+        }
+        const stats::Sample s = stats::Last();
+        const D2D1_COLOR_F dim = Alpha(fg, 0.7f);
+        auto pair = [&](int id, const std::wstring& a1, const std::wstring& v1, const std::wstring& a2, const std::wstring& v2, float vw, ui::Align al) {
+            const float lw = std::max(Measure(a1, 9.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD).width, Measure(a2, 9.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD).width);
+            const D2D1_RECT_F r = slot(id, lw + vw + 18);
+            const float x0 = r.left + 8, mid = H / 2;
+            Text(dc, a1, D2D1::RectF(x0, mid - 12, x0 + lw, mid), 9.0f, dim, ui::kLeft, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+            Text(dc, a2, D2D1::RectF(x0, mid, x0 + lw, mid + 12), 9.0f, dim, ui::kLeft, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+            Text(dc, v1, D2D1::RectF(x0 + lw + 3, mid - 12, r.right - 8, mid), 10.0f, fg, al, DWRITE_FONT_WEIGHT_MEDIUM);
+            Text(dc, v2, D2D1::RectF(x0 + lw + 3, mid, r.right - 8, mid + 12), 10.0f, fg, al, DWRITE_FONT_WEIGHT_MEDIUM);
+        };
+        if (c.barStatsNet) pair(kBarNet, L"\u2193", stats::Rate(s.down), L"\u2191", stats::Rate(s.up), 54, ui::kLeft);
+        pair(kBarStats, L"CPU", std::to_wstring(static_cast<int>(s.cpu * 100 + 0.5f)) + L"%", L"RAM",
+             std::to_wstring(static_cast<int>(s.ram * 100 + 0.5f)) + L"%", 28, ui::kRight);
+    } else if (statsTimer_) {
+        KillTimer(hwnd_, kStatsTimer);
+        statsTimer_ = false;
     }
     // Now Playing: three bars, standing tall while music plays and settling down when it pauses.
     musicRect_ = {};
@@ -481,6 +522,10 @@ void MenuBar::OnClick(int id) {
         return;
     case kBarBattery:
         OpenBatteryMenu();
+        return;
+    case kBarStats:
+    case kBarNet:
+        OpenStatsMenu(id);
         return;
     default:
         if (id >= kBarTrayIcon0) {
@@ -897,6 +942,51 @@ std::vector<MenuItem> MenuBar::BatteryItems() {
     m.push_back(MenuItem::Act(mc::T(L"Pengaturan Baterai…", L"Battery Settings…"),
                               [] { sys::OpenSettingsPage(L"ms-settings:batterysaver"); }));
     return m;
+}
+
+std::wstring MenuBar::StatsKey() const {
+    const stats::Sample s = stats::Last();
+    std::wstring k = std::to_wstring(static_cast<int>(s.cpu * 100 + 0.5f)) + L"/" + std::to_wstring(static_cast<int>(s.ram * 100 + 0.5f));
+    if (App::Get().Cfg().barStatsNet) k += L"/" + stats::Rate(s.down) + L"/" + stats::Rate(s.up);
+    return k;
+}
+
+std::vector<MenuItem> MenuBar::StatsItems() {
+    const stats::Sample s = stats::Poll();
+    std::vector<MenuItem> m;
+    auto line = [&](const std::wstring& t) {
+        MenuItem i = MenuItem::Act(t, nullptr);
+        i.disabled = i.info = true;
+        m.push_back(i);
+    };
+    m.push_back(MenuItem::Header(mc::T(L"Sistem", L"System")));
+    line(std::wstring(mc::T(L"Prosesor: ", L"Processor: ")) + std::to_wstring(static_cast<int>(s.cpu * 100 + 0.5f)) + L"%");
+    line(std::wstring(mc::T(L"Memori: ", L"Memory: ")) + stats::Size(s.ramUsed) + mc::T(L" dari ", L" of ") + stats::Size(s.ramTotal) + L" (" +
+         std::to_wstring(static_cast<int>(s.ram * 100 + 0.5f)) + L"%)");
+    line(std::wstring(mc::T(L"Jaringan: ", L"Network: ")) + L"\u2193 " + stats::Rate(s.down) + L"   \u2191 " + stats::Rate(s.up));
+    const auto top = stats::TopMemory(5);
+    if (!top.empty()) {
+        m.push_back(MenuItem::Sep());
+        m.push_back(MenuItem::Header(mc::T(L"Paling banyak pakai memori", L"Using the most memory")));
+        for (const auto& t : top) {
+            MenuItem i = MenuItem::Act(t.first, nullptr);
+            i.shortcut = stats::Size(t.second);
+            i.disabled = i.info = true;
+            m.push_back(i);
+        }
+    }
+    m.push_back(MenuItem::Sep());
+    m.push_back(MenuItem::Act(mc::T(L"Buka Task Manager…", L"Open Task Manager…"),
+                              [] { ShellExecuteW(nullptr, L"open", L"taskmgr.exe", nullptr, nullptr, SW_SHOWNORMAL); }));
+    return m;
+}
+
+void MenuBar::OpenStatsMenu(int id) {
+    MenuPopup& menu = App::Get().Menu();
+    menu.onClosed = [this] { SetOpen(-1); };
+    menu.onSwitch = nullptr;
+    menu.Open(StatsItems(), MenuAnchor(id, -1), false, 280);
+    SetOpen(id);
 }
 
 void MenuBar::OpenBatteryMenu() {

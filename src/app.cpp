@@ -21,6 +21,7 @@
 #include "bt.h"
 #include "devicehud.h"
 #include "island.h"
+#include "stats.h"
 #include "updater.h"
 #include "spotlight.h"
 #include "mission.h"
@@ -292,7 +293,7 @@ std::vector<bt::Device> TestDevices() {
 const wchar_t* kSnapStages[] = {L"desktop",        L"controlcenter",  L"calendar",       L"calendar-open",  L"logomenu",       L"appmenu",        L"launcher-search", L"spotlight-settings", L"spotlight-convert", L"launcher-chrome",
                                 L"launcher-grid",  L"settings-modules", L"settings-look", L"settings-dock",  L"settings-notify", L"settings-winanim",
                                 L"settings-system", L"settings-about", L"banner",        L"alert",          L"intro-hello",
-                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"switcher", L"quicklook-image", L"quicklook-text", L"livetext", L"shot-thumb", L"clip", L"focus", L"wallpaper", L"settings-wallpaper", L"settings-corners", L"island", L"island-player", L"island-device", L"island-power", L"stage", L"widgets", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
+                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"switcher", L"quicklook-image", L"quicklook-text", L"livetext", L"shot-thumb", L"clip", L"focus", L"wallpaper", L"settings-wallpaper", L"settings-corners", L"island", L"island-player", L"island-device", L"island-power", L"bar-stats", L"stage", L"widgets", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
 
 const wchar_t* kPhaseNames[6] = {L"Dock: pointer sweeps (magnify)", L"Control Center + calendar open/close",
                                  L"Launcher grid: page slides",     L"Settings: page and module changes",
@@ -1837,6 +1838,19 @@ void App::SelfTestStep() {
             island_->SetQuiet(false);
             t.Check(news && back && player && quiet && stillQuiet,
                     L"Dynamic Island: news opens it and it goes back; a song opens into a player; full screen keeps it away");
+        }
+
+        // 36. Menu bar stats: processor use from two reads, memory and readable speeds.
+        {
+            const bool cpu = std::fabs(stats::CpuFrom(100, 200, 100, 150, 300, 200) - 0.75f) < 0.001f &&
+                             stats::CpuFrom(0, 100, 0, 100, 200, 0) == 0.0f && stats::CpuFrom(5, 5, 5, 5, 5, 5) == 0.0f;
+            stats::Poll();
+            const stats::Sample s = stats::Poll();
+            const bool mem = s.valid && s.ramTotal > 0 && s.ram > 0 && s.ram <= 1 && s.cpu >= 0 && s.cpu <= 1;
+            const bool text = stats::Rate(500) == L"0 KB/s" && stats::Rate(2048) == L"2.0 KB/s" &&
+                              stats::Rate(25.0 * 1024 * 1024) == L"25 MB/s" && stats::Size(8ull << 30) == L"8.0 GB";
+            t.Check(cpu && mem && text && !stats::TopMemory(3).empty(),
+                    L"Menu bar stats: CPU from two reads, memory in use, speeds and sizes read well, the heaviest apps");
         }
 
         // 28. Window tiling: halves, quarters and fill leave an even margin; Center keeps the size;
@@ -3782,6 +3796,10 @@ void App::SnapshotStep() {
                              "- Charcoal\n- Corn, 6 ears\n- Lemons\n\t- one for the fish\n\nRemember: the shop closes at 9 on Saturdays.\n");
         if (st == L"quicklook-image") ocr::SetAvailableForTest(true); // shows "Copy Text" even where Windows can't read
         quicklook_->OpenNowForTest(f);
+    }
+    if (st == L"bar-stats" && bar_) {
+        cfg_.barStatsNet = true;
+        bar_->Invalidate();
     }
     if (st.rfind(L"island", 0) == 0 && island_) {
         media::SetTestSong(true);

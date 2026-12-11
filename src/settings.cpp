@@ -1082,6 +1082,8 @@ void SettingsWindow::PageMenuBar(ID2D1DeviceContext* dc) {
     ToggleRow(dc, kIdW + 20, L"Wi-Fi", L"", c.showWifi);
     ToggleRow(dc, kIdW + 21, mc::T(L"Baterai", L"Battery"), L"", c.showBattery);
     ToggleRow(dc, kIdW + 22, mc::T(L"Volume", L"Volume"), L"", c.showVolume);
+    ToggleRow(dc, kIdW + 26, mc::T(L"CPU dan RAM", L"CPU and memory"), mc::T(L"Klik untuk detail dan app yang paling berat", L"Click for details and the heaviest apps"), c.barStats);
+    if (c.barStats) ToggleRow(dc, kIdW + 27, mc::T(L"Kecepatan internet", L"Network speed"), L"", c.barStatsNet);
     ToggleRow(dc, kIdW + 23, mc::T(L"Musik yang diputar", L"Now Playing"), mc::T(L"Muncul saat ada musik, klik untuk kontrol", L"Shows while music plays; click for controls"), c.showNowPlaying);
     Heading(dc, mc::T(L"Ikon app lain", L"Other apps' icons"));
     ToggleRow(dc, kIdW + 30, mc::T(L"Tampilkan ikon tray app lain (uji coba)", L"Show other apps' tray icons (experimental)"),

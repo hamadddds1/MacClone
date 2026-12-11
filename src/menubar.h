@@ -53,6 +53,10 @@ private:
     void OpenAppMenu();
     void OpenWifiMenu();
     void OpenBatteryMenu();
+    void OpenStatsMenu(int id);
+    std::vector<MenuItem> StatsItems();
+    std::wstring StatsKey() const;
+    bool statsTimer_ = false;
     std::vector<MenuItem> BatteryItems();
     std::vector<MenuItem> RealMenu(HMENU menu, int depth);
     std::vector<MenuItem> GenericMenu(int which);
@@ -105,5 +109,7 @@ enum : int {
     kBarTray = 106,
     kBarMusic = 107,
     kBarFocus = 108,
+    kBarStats = 109,
+    kBarNet = 110,
     kBarTrayIcon0 = 2000, // + index into the tray icon list
 };

@@ -76,6 +76,8 @@ struct Config {
     bool trayIcons = false;      // other apps' tray icons in the menu bar (tray.h); experimental
     std::vector<std::wstring> trayHidden; // tray icon keys moved behind the arrow
     bool menuBarGlass = true;    // false: fully see-through like macOS Tahoe
+    bool barStats = true;        // CPU and memory in the menu bar
+    bool barStatsNet = false;    // and the network speed
     bool island = true;          // Dynamic Island: a black pill at the top for music and moments of news
     bool deviceHud = true;       // a card when headphones or other Bluetooth devices connect
 

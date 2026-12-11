@@ -12,6 +12,7 @@ struct MenuItem {
     bool disabled = false;
     bool checked = false;
     bool header = false;          // a small gray title line
+    bool info = false;            // with disabled: a line to read, not to pick, in normal text
     std::function<void()> action;
     std::vector<MenuItem> sub;    // one level of submenu
 

@@ -127,7 +127,7 @@ void MenuPopup::DrawUI(ID2D1DeviceContext* dc) {
         if (!it.disabled) hot = HitArea(id, r) || keySel_ == id || subOf_ == id;
         const float a = Anim(id + 50000, hot ? 1.0f : 0.0f, 40.0f);
         if (a > 0.01f) FillRR(dc, r, 5.0f, Alpha(th.accent, a));
-        D2D1_COLOR_F tc = it.disabled ? th.text3 : th.text;
+        D2D1_COLOR_F tc = it.disabled ? (it.info ? th.text : th.text3) : th.text;
         if (hot) tc = th.onAccent;
         if (it.checked) GCheck(dc, D2D1::RectF(r.left + 5, r.top + 5, r.left + 17, r.top + 17), tc);
         Text(dc, it.text, D2D1::RectF(r.left + kCheckCol, r.top, r.right - 10, r.bottom), 13.0f, tc);
