@@ -1,4 +1,5 @@
 #include "settings.h"
+#include "wall.h"
 
 #include "tray.h"
 #include "updater.h"
@@ -890,6 +891,25 @@ void SettingsWindow::PageLook(ID2D1DeviceContext* dc) {
                   mc::T(L"Live lalu memakai blur wallpaper", L"Live glass then blurs the wallpaper"), c.showInRecordings);
     SliderRow(dc, kIdW + 30, mc::T(L"Kekuatan blur", L"Blur strength"), c.blur, 4, 60);
     SliderRow(dc, kIdW + 31, mc::T(L"Warna kaca", L"Glass tint"), c.tint, 0, 100, L"%");
+    Heading(dc, mc::T(L"Wallpaper", L"Wallpaper"));
+    ChoiceRow(dc, kIdW + 70, mc::T(L"Wallpaper dinamis", L"Dynamic wallpaper"),
+              {mc::T(L"Mati", L"Off"), mc::T(L"Langit", L"Sky"), mc::T(L"Folder", L"Folder")}, c.dynWall);
+    if (c.dynWall == 2) {
+        const size_t n = c.dynWallFolder.empty() ? 0 : wall::FolderPictures(c.dynWallFolder).size();
+        const std::wstring name = c.dynWallFolder.empty() ? mc::T(L"Belum ada folder", L"No folder yet")
+                                                          : c.dynWallFolder.substr(c.dynWallFolder.find_last_of(L"\\/") + 1);
+        if (ButtonRow(dc, kIdW + 71, name, mc::T(L"Pilih folder…", L"Choose folder…"), true)) PickWallFolder();
+        if (!c.dynWallFolder.empty())
+            Note(dc, n == 0 ? mc::T(L"Tidak ada gambar (jpg, png, bmp) di folder ini.", L"No pictures (jpg, png, bmp) in this folder.")
+                   : n == 1 ? mc::T(L"1 gambar: tidak berganti.", L"1 picture: it won't change.")
+                            : std::to_wstring(n) + mc::T(L" gambar, berganti sepanjang hari.", L" pictures, changing through the day."));
+    }
+    Note(dc, mc::T(L"Langit: pagi, siang, senja sampai malam berbintang, mengikuti jam. Folder: gambarmu diurutkan "
+                   L"menurut nama dan dibagi sepanjang hari, yang pertama mulai jam 06:00 (dua gambar = siang dan malam). "
+                   L"Dimatikan, wallpaper lama kembali.",
+                   L"Sky: a built-in sky from morning, through sunset to a starry night, following the clock. Folder: your pictures in name order, "
+                   L"spread over the day, the first from 06:00 (two pictures make a day and a night). Turn it off and your old "
+                   L"wallpaper comes back."));
     Heading(dc, mc::T(L"Widget desktop", L"Desktop widgets"));
     ToggleRow(dc, kIdW + 60, mc::T(L"Tampilkan widget", L"Show widgets"),
               mc::T(L"Di desktop, di bawah semua jendela", L"On the desktop, under every window"), c.widgets);
@@ -1317,6 +1337,22 @@ void SettingsWindow::PickGif() {
     if (p.empty()) return;
     App::Get().Cfg().dockGif = p;
     App::Get().Cfg().dockBg = 1;
+    Changed();
+}
+
+void SettingsWindow::PickWallFolder() {
+    ComPtr<IFileOpenDialog> dlg;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) return;
+    DWORD opts = 0;
+    dlg->GetOptions(&opts);
+    dlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+    if (FAILED(dlg->Show(hwnd_))) return;
+    ComPtr<IShellItem> item;
+    PWSTR p = nullptr;
+    if (FAILED(dlg->GetResult(&item)) || FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &p)) || !p) return;
+    App::Get().Cfg().dynWallFolder = p;
+    CoTaskMemFree(p);
+    App::Get().Cfg().dynWall = 2;
     Changed();
 }
 

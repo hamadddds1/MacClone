@@ -33,6 +33,7 @@
 #include "shot.h"
 #include "clip.h"
 #include "focus.h"
+#include "wall.h"
 
 #include <dbt.h>
 #include <psapi.h>
@@ -64,6 +65,7 @@ const UINT_PTR kTimerUpdate = 10, kTimerUpdateShow = 11;
 const UINT_PTR kTimerTrim = 12;
 const UINT_PTR kTimerShotSave = 13; // no shot file came: save the clipboard picture
 const UINT_PTR kTimerFocus = 14; // next Focus change (end time or Sleep schedule)
+const UINT_PTR kTimerWall = 15;  // next dynamic wallpaper picture
 const double kShotKeyWindow = 25.0; // seconds after a screenshot key in which a new clipboard picture counts
 const UINT kTrimAfterStartMs = 45000, kReleaseSoonAfterLockMs = 20000; // panels let go 15 s after closing
 const UINT kUpdateFirstMs = 30000, kUpdateEveryMs = 6 * 3600 * 1000;
@@ -254,7 +256,7 @@ std::vector<bt::Device> TestDevices() {
 const wchar_t* kSnapStages[] = {L"desktop",        L"controlcenter",  L"calendar",       L"calendar-open",  L"logomenu",       L"appmenu",        L"launcher-search", L"spotlight-settings", L"spotlight-convert", L"launcher-chrome",
                                 L"launcher-grid",  L"settings-modules", L"settings-look", L"settings-dock",  L"settings-notify", L"settings-winanim",
                                 L"settings-system", L"settings-about", L"banner",        L"alert",          L"intro-hello",
-                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"switcher", L"quicklook-image", L"quicklook-text", L"livetext", L"shot-thumb", L"clip", L"focus", L"stage", L"widgets", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
+                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"switcher", L"quicklook-image", L"quicklook-text", L"livetext", L"shot-thumb", L"clip", L"focus", L"wallpaper", L"settings-wallpaper", L"stage", L"widgets", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
 
 const wchar_t* kPhaseNames[6] = {L"Dock: pointer sweeps (magnify)", L"Control Center + calendar open/close",
                                  L"Launcher grid: page slides",     L"Settings: page and module changes",
@@ -416,6 +418,7 @@ bool App::Init(const std::wstring& cmd) {
     if (cfg_.hideTaskbar) HideTaskbar();
     RegisterHotkeys();
     CheckFocus(); // a Focus left on (or due by its schedule) carries on
+    ApplyDynamicWallpaper();
     UpdateReservedSpace();
     CheckFullscreen();
     UpdateGlassInterest();
@@ -696,6 +699,7 @@ void App::ApplyConfig() {
     if (cfg_.hideTaskbar && !taskbar::HiddenByUs()) HideTaskbar();
     if (!cfg_.hideTaskbar && taskbar::HiddenByUs()) ShowTaskbar();
     RegisterHotkeys();
+    if (wallMode_ != -1) ApplyDynamicWallpaper(); // at startup it runs once Focus is checked
     UpdateReservedSpace();
     CheckFullscreen();
     UpdateGlassInterest();
@@ -1678,6 +1682,46 @@ void App::SelfTestStep() {
             t.Check(held && summary && expired, L"Focus: banners stay quiet and are counted in one banner at the end; time's up turns it off");
         }
 
+        // 33. Dynamic wallpaper: the sky's colors through the day, which folder picture shows when,
+        //     when the next one comes, and a painted sky saved as a JPEG that loads back.
+        {
+            auto lum = [](COLORREF c) { return GetRValue(c) + GetGValue(c) + GetBValue(c); };
+            const wall::Colors noon = wall::SkyAt(12 * 60), night = wall::SkyAt(0), dusk = wall::SkyAt(18 * 60 + 20);
+            const bool colors = GetBValue(noon.top) > GetRValue(noon.top) && lum(noon.horizon) > lum(night.horizon) + 200 &&
+                                night.night > 0.95f && noon.night < 0.01f && GetRValue(dusk.horizon) > GetBValue(dusk.horizon) &&
+                                wall::SkyAt(1440 + 30).top == wall::SkyAt(30).top;
+            const bool pick = wall::PickIndex(2, 7 * 60) == 0 && wall::PickIndex(2, 19 * 60) == 1 && wall::PickIndex(2, 3 * 60) == 1 &&
+                              wall::PickIndex(4, 6 * 60) == 0 && wall::PickIndex(4, 12 * 60) == 1 && wall::PickIndex(4, 5 * 60 + 59) == 3 &&
+                              wall::PickIndex(0, 0) == -1 && wall::SecondsToNext(2, 17 * 60) == 3600 && wall::SecondsToNext(2, 5 * 60) == 3600 &&
+                              wall::SecondsToNext(1, 0) == 0 && wall::SecondsToNext(0, 61) == 19 * 60 && wall::SecondsToNext(3, 6 * 60) == 480 * 60;
+            wchar_t tmp[MAX_PATH];
+            GetTempPathW(MAX_PATH, tmp);
+            const std::wstring dir = std::wstring(tmp) + L"macclone-wall-test";
+            CreateDirectoryW(dir.c_str(), nullptr);
+            for (const wchar_t* n : {L"10 dusk.jpg", L"2 noon.png", L"1 dawn.JPG", L"notes.txt"}) {
+                HANDLE f = CreateFileW((dir + L"\\" + n).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+                if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+            }
+            const auto pics = wall::FolderPictures(dir);
+            const bool folder = pics.size() == 3 && mc::EndsWithI(pics[0], L"1 dawn.JPG") && mc::EndsWithI(pics[1], L"2 noon.png") &&
+                                mc::EndsWithI(pics[2], L"10 dusk.jpg");
+            const IconPixels a = wall::RenderSky(320, 180, 12 * 60), b = wall::RenderSky(320, 180, 0);
+            auto avg = [](const IconPixels& im) {
+                double sum = 0;
+                for (size_t i = 0; i < im.px.size(); i += 4) sum += im.px[i] + im.px[i + 1] + im.px[i + 2];
+                return sum / (im.px.size() / 4);
+            };
+            const std::wstring jpg = dir + L"\\sky.jpg";
+            const bool saved = wall::SaveJpeg(a, jpg);
+            ql::Preview back;
+            const bool loaded = ql::Load(jpg, 400, back) && back.kind == ql::Preview::Image && back.imgW == 320;
+            const bool paint = a.w == 320 && a.h == 180 && avg(a) > avg(b) + 120 && saved && loaded;
+            for (const wchar_t* n : {L"10 dusk.jpg", L"2 noon.png", L"1 dawn.JPG", L"notes.txt", L"sky.jpg"}) DeleteFileW((dir + L"\\" + n).c_str());
+            RemoveDirectoryW(dir.c_str());
+            t.Check(colors && pick, L"Dynamic wallpaper: the sky's colors through the day, and which picture shows when");
+            t.Check(folder && paint, L"Dynamic wallpaper: a folder's pictures in name order; a painted sky saves and loads back");
+        }
+
         // 28. Window tiling: halves, quarters and fill leave an even margin; Center keeps the size;
         //     a window tiled and then sent back gets its own size again.
         {
@@ -2457,6 +2501,47 @@ void App::CheckFocus() {
     if (cfg_.focusMode || cfg_.sleepSchedule) SetTimer(hwnd_, kTimerFocus, static_cast<UINT>(std::max(1, wait)) * 1000, nullptr);
 }
 
+void App::ApplyDynamicWallpaper() {
+    if (!hwnd_ || g_test.on || g_snap.on) return;
+    KillTimer(hwnd_, kTimerWall);
+    if (!wall_) wall_ = std::make_unique<wall::Dynamic>();
+    const int mode = cfg_.dynWall;
+    const std::wstring ours = mc::ToLower(mc::DataDir() + L"\\wallpaper\\");
+    auto isOurs = [&](const std::wstring& p) { return !p.empty() && mc::ToLower(p).rfind(ours, 0) == 0; };
+    if (mode == wall::kOff) {
+        // Put back the wallpaper from before, unless the user has picked another one since.
+        if (!cfg_.dynWallBefore.empty()) {
+            const std::wstring cur = wall::Current();
+            const std::wstring dir = mc::ToLower(cfg_.dynWallFolder + L"\\");
+            const bool shownByUs = isOurs(cur) || (!cfg_.dynWallFolder.empty() && mc::ToLower(cur).rfind(dir, 0) == 0);
+            if (shownByUs) {
+                const std::wstring before = cfg_.dynWallBefore == L"none" ? std::wstring() : cfg_.dynWallBefore;
+                if (before.empty() || GetFileAttributesW(before.c_str()) != INVALID_FILE_ATTRIBUTES) wall::Set(before);
+                mc::Log(L"Wallpaper: dynamic off, the old wallpaper is back");
+            }
+            cfg_.dynWallBefore.clear();
+            cfg_.Save();
+        }
+        wall_->Reset();
+        wallMode_ = mode, wallFolder_.clear();
+        return;
+    }
+    if (cfg_.dynWallBefore.empty()) {
+        // Remember what was up, to put it back later. Our own sky is never "the old wallpaper".
+        const std::wstring cur = wall::Current();
+        cfg_.dynWallBefore = isOurs(cur) ? L"none" : (cur.empty() ? std::wstring(L"none") : cur);
+        cfg_.Save();
+    }
+    const bool changed = mode != wallMode_ || lstrcmpiW(cfg_.dynWallFolder.c_str(), wallFolder_.c_str());
+    wallMode_ = mode, wallFolder_ = cfg_.dynWallFolder;
+    if (!wall_->Update(mode, cfg_.dynWallFolder, changed)) {
+        SetTimer(hwnd_, kTimerWall, 20 * 1000, nullptr); // still painting the last one
+        return;
+    }
+    const int next = wall_->NextIn(mode, cfg_.dynWallFolder);
+    if (next > 0) SetTimer(hwnd_, kTimerWall, static_cast<UINT>(std::min(next + 2, 3600)) * 1000, nullptr);
+}
+
 void App::Toast(const std::wstring& title, const std::wstring& body) {
     if (banner_ && !game_) banner_->Push(title, body);
 }
@@ -2909,6 +2994,8 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
             if (cfg_.hideTaskbar) taskbar::KeepHidden();
         } else if (w == kTimerFocus) {
             CheckFocus();
+        } else if (w == kTimerWall) {
+            ApplyDynamicWallpaper();
         } else if (w == kTimerShotSave) {
             SavePendingShot();
         } else if (w == kTimerTrim) {
@@ -2968,6 +3055,7 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
         } else if (w == PBT_APMRESUMEAUTOMATIC || w == PBT_APMRESUMESUSPEND) {
             OnPowerChanged();
             CheckFocus(); // a Focus may have ended, or the night begun, while the PC slept
+            ApplyDynamicWallpaper();
             Woke(L"sleep");
         }
         return TRUE;
@@ -3002,6 +3090,7 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
     case WM_DPICHANGED:
         // A screen was plugged in or out, or its size changed: MacClone moves to (or back to) its screen.
         ScreenChanged();
+        if (m == WM_DISPLAYCHANGE) ApplyDynamicWallpaper(); // the sky is painted at the screen's size
         return 0;
     case WM_QUERYENDSESSION:
         return TRUE;
@@ -3517,6 +3606,14 @@ void App::SnapshotStep() {
         SetFocusMode(focus::kWork, focus::kHour);
         cc_->OpenFocus(bar_ ? bar_->PanelAnchor(0) : POINT{monRect_.right - 8, monRect_.top});
     }
+    if (st == L"wallpaper") {
+        // The built-in sky through a day, as pictures beside the snapshots.
+        for (int m : {0, 6 * 60 + 10, 7 * 60 + 30, 12 * 60, 16 * 60 + 30, 18 * 60, 18 * 60 + 40, 20 * 60}) {
+            wchar_t name[32];
+            swprintf(name, 32, L"\\sky_%02d%02d.png", m / 60, m % 60);
+            shot::SavePng(wall::RenderSky(960, 540, m), g_snap.dir + name);
+        }
+    }
     if (st == L"clip" && clip_) {
         // A day's worth of copies: text, a link, files, a picture, one pinned.
         clip::History& h = clip_->History();
@@ -3652,6 +3749,11 @@ void App::SnapshotStep() {
     if (st == L"launcher-grid" && launcher_) launcher_->Open(true);
     if (st == L"settings-modules" || st == L"light-settings") OpenSettings(SettingsWindow::kModules);
     if (st == L"settings-look") OpenSettings(SettingsWindow::kLook);
+    if (st == L"settings-wallpaper") {
+        cfg_.dynWall = 1;
+        OpenSettings(SettingsWindow::kLook);
+        if (settings_) settings_->ScrollForTest(420);
+    }
     if (st == L"settings-dock") OpenSettings(SettingsWindow::kDockPage);
     if (st == L"settings-notify") OpenSettings(SettingsWindow::kNotifyPage);
     if (st == L"settings-winanim") OpenSettings(SettingsWindow::kWinAnimPage);

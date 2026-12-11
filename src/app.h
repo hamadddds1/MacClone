@@ -24,6 +24,9 @@ namespace shot {
 struct Ready;
 class Watcher;
 }
+namespace wall {
+class Dynamic;
+}
 class StageManager;
 class DesktopWidgets;
 class SettingsWindow;
@@ -220,6 +223,12 @@ private:
     void SavePendingShot();
     void CheckFocus(); // a Focus's time is up, or the Sleep schedule starts or ends
     int heldNotices_ = 0; // notices that came in quietly during this Focus
+    // Dynamic wallpaper: shows the picture for now and sets a timer for the next one. Turning it
+    // off puts the old wallpaper back.
+    void ApplyDynamicWallpaper();
+    std::unique_ptr<wall::Dynamic> wall_;
+    int wallMode_ = -1;            // the mode last applied (-1 none yet this run)
+    std::wstring wallFolder_;
     double shotKeyAt_ = -1000;
     IconPixels shotPending_;
     bool clipListen_ = false;

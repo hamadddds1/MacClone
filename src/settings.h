@@ -31,6 +31,7 @@ private:
     bool Slid(int id, float& t);
     void Changed() { changed_ = true; }
     void OpenFontMenu();
+    void PickWallFolder();
 
     void DrawSidebar(ID2D1DeviceContext* dc);
     void DrawPage(ID2D1DeviceContext* dc);
@@ -64,6 +65,11 @@ private:
     int page_ = kModules;
     int module_ = 0;           // module selected on the Modules page
     float scroll_ = 0, scrollMax_ = 0;
+
+public:
+    void ScrollForTest(float y) { scroll_ = y; Repaint(); }
+
+private:
     float ly_ = 0;             // layout cursor (content coordinates)
     D2D1_RECT_F content_ = {}; // the page area (window DIPs)
     int clicked_ = -1, slid_ = -1;
