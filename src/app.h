@@ -24,8 +24,19 @@ class DeviceHud;
 
 struct Notice {
     std::wstring title, body;
+    std::wstring app;    // the app's name ("" for MacClone's own notices)
+    std::wstring aumid;  // the app's id, groups its notices together
+    IconPixels icon;     // may be empty
     SYSTEMTIME when = {};
 };
+
+// Notices of one app, newest first, the way the Mac stacks them.
+struct NoticeGroup {
+    std::wstring key, app;
+    std::vector<const Notice*> items; // newest first
+};
+// Groups notices by app, the app that notified last first.
+std::vector<NoticeGroup> GroupNotices(const std::vector<Notice>& notes);
 
 class App {
 public:
@@ -96,6 +107,10 @@ public:
     void ApplyWindowsBanners();
     const std::vector<Notice>& Notices() const { return notices_; }
     void ClearNotices() { notices_.clear(); }
+    void ClearNotices(const std::wstring& groupKey); // one app's notices
+    // Snapshots and the self-test: a notice as if another app had sent it.
+    void AddTestNotice(const std::wstring& app, const std::wstring& aumid, const std::wstring& title, const std::wstring& body,
+                       unsigned rgb);
     // A modal-looking alert with up to 3 buttons. onDone gets the index of the button pressed
     // (-1 if closed).
     void ShowAlert(const std::wstring& title, const std::wstring& body, std::vector<std::wstring> buttons,

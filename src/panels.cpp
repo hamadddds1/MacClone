@@ -759,7 +759,7 @@ const wchar_t* kDayFullEn[] = {L"Sunday", L"Monday", L"Tuesday", L"Wednesday", L
 const wchar_t* kDayShortId[] = {L"Min", L"Sen", L"Sel", L"Rab", L"Kam", L"Jum", L"Sab"};
 const wchar_t* kDayShortEn[] = {L"Sun", L"Mon", L"Tue", L"Wed", L"Thu", L"Fri", L"Sat"};
 
-enum : int { kCalPrev = 1, kCalNext = 2, kCalToday = 3, kCalClear = 4, kCalSettings = 5, kCalNotice0 = 100 };
+enum : int { kCalPrev = 1, kCalNext = 2, kCalToday = 3, kCalClear = 4, kCalSettings = 5, kCalLess = 6, kCalGroup0 = 100, kCalGroupClear0 = 200 };
 
 // 0 = Sunday.
 int DayOfWeek(int y, int m, int d) {
@@ -781,7 +781,8 @@ int FirstDay() {
     }
     return 1;
 }
-size_t ShownNotices() { return std::min<size_t>(App::Get().Notices().size(), 4); }
+constexpr size_t kMaxGroups = 4, kMaxOpen = 5;
+constexpr float kCardH = 66.0f;
 } // namespace
 
 bool CalendarPanel::Create() { return CreatePanel(L"MacClone.Calendar", L"MacClone Calendar"); }
@@ -798,9 +799,130 @@ void CalendarPanel::Refresh() {
 }
 
 float CalendarPanel::PanelH() {
-    const size_t n = ShownNotices();
-    const float notes = n ? n * 58.0f : 44.0f;
-    return 14 + 44 + 10 + 34 + 24 + 6 * 34 + 14 + 30 + notes + 8 + 30 + 8;
+    return 14 + 44 + 10 + 34 + 24 + 6 * 34 + 14 + 30 + Notices(nullptr, D2D1::RectF(0, 0, 272, 0), 0) + 8 + 30 + 8;
+}
+
+std::vector<NoticeGroup> CalendarPanel::Groups() {
+    auto g = GroupNotices(App::Get().Notices());
+    if (!expanded_.empty() && std::none_of(g.begin(), g.end(), [&](const NoticeGroup& x) { return x.key == expanded_; }))
+        expanded_.clear();
+    if (g.size() > kMaxGroups) g.resize(kMaxGroups);
+    return g;
+}
+
+ID2D1Bitmap1* CalendarPanel::GroupIcon(const NoticeGroup& g) {
+    Icon& ic = icons_[g.key];
+    const uint64_t gen = Gfx::Get().Generation();
+    if (ic.gen != gen) {
+        ic = Icon{};
+        ic.gen = gen;
+    }
+    if (!ic.bmp && !ic.tried) {
+        ic.tried = true;
+        for (const Notice* n : g.items)
+            if (!n->icon.Empty()) {
+                ic.bmp = Gfx::Get().MakeBitmap(n->icon);
+                break;
+            }
+    }
+    return ic.bmp.Get();
+}
+
+float CalendarPanel::Notices(ID2D1DeviceContext* dc, const D2D1_RECT_F& p, float y) {
+    const auto groups = Groups();
+    const float top = y;
+    if (groups.empty()) {
+        if (dc)
+            Text(dc, mc::T(L"Tidak ada notifikasi", L"No notifications"), D2D1::RectF(p.left, y, p.right, y + 36), 12.5f, Th().text3,
+                 ui::kCenter);
+        return 44;
+    }
+    const bool id = mc::Indonesian();
+    const auto& th = Th();
+    const D2D1_COLOR_F cardFill = th.dark ? Rgba(255, 255, 255, 0.08f) : Rgba(255, 255, 255, 0.5f);
+    // One notice: the app's icon and name, the time, then the title and text.
+    auto card = [&](const NoticeGroup& g, const Notice& nt, const D2D1_RECT_F& r, int hit, int count) {
+        FillRR(dc, r, 13, cardFill);
+        if (hit) {
+            HitArea(hit, r);
+            if (Hover(hit)) FillRR(dc, r, 13, th.hover);
+        }
+        const D2D1_RECT_F ib = D2D1::RectF(r.left + 10, r.top + 8, r.left + 26, r.top + 24);
+        if (ID2D1Bitmap1* b = GroupIcon(g)) dc->DrawBitmap(b, ib, 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+        else {
+            FillRR(dc, ib, 4, th.accent);
+            GLogo(dc, Inset(ib, 3, 3), th.onAccent);
+        }
+        std::wstring head = g.app;
+        if (count > 1) head += L" · " + std::to_wstring(count);
+        Text(dc, head, D2D1::RectF(ib.right + 6, r.top + 7, r.right - 58, r.top + 25), 11.0f, th.text2, ui::kLeft,
+             DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        wchar_t t[16];
+        swprintf(t, 16, id ? L"%02d.%02d" : L"%02d:%02d", nt.when.wHour, nt.when.wMinute);
+        Text(dc, t, D2D1::RectF(r.right - 56, r.top + 7, r.right - 10, r.top + 25), 11.0f, th.text3, ui::kRight);
+        Text(dc, nt.title, D2D1::RectF(r.left + 10, r.top + 26, r.right - 10, r.top + 44), 12.5f, th.text, ui::kLeft,
+             DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        Text(dc, nt.body, D2D1::RectF(r.left + 10, r.top + 43, r.right - 10, r.bottom - 6), 11.5f, th.text2);
+    };
+    for (size_t gi = 0; gi < groups.size(); ++gi) {
+        const NoticeGroup& g = groups[gi];
+        const int n = static_cast<int>(g.items.size());
+        if (g.key == expanded_ && n > 1) {
+            // Spread out: a header with "Show less" and a clear button, then each notice.
+            if (dc) {
+                Text(dc, g.app, D2D1::RectF(p.left + 2, y, p.right - 120, y + 24), 13.0f, th.text, ui::kLeft,
+                     DWRITE_FONT_WEIGHT_SEMI_BOLD);
+                const D2D1_RECT_F less = D2D1::RectF(p.right - 112, y + 1, p.right - 30, y + 23);
+                Row(dc, kCalLess, less, 11);
+                Text(dc, mc::T(L"Lebih sedikit", L"Show less"), less, 11.5f, th.accent, ui::kCenter);
+                const D2D1_RECT_F x = D2D1::RectF(p.right - 24, y + 1, p.right - 2, y + 23);
+                HitArea(kCalGroupClear0 + static_cast<int>(gi), x);
+                FillCircle(dc, (x.left + x.right) / 2, (x.top + x.bottom) / 2, 10,
+                           Hover(kCalGroupClear0 + static_cast<int>(gi)) ? th.hover : cardFill);
+                GClose(dc, Inset(x, 7, 7), th.text2);
+            }
+            y += 28;
+            const int shown = std::min<int>(n, static_cast<int>(kMaxOpen));
+            // Each card slides down from the stack as it opens; the newest is drawn last, on top.
+            for (int i = shown - 1; dc && i >= 0; --i) {
+                const float k = mc::Clamp(Spring(70000 + i, 1.0f, 24.0f), 0, 1);
+                const float cy = y + k * (i * (kCardH + 6));
+                card(g, *g.items[i], D2D1::RectF(p.left, cy, p.right, cy + kCardH), 0, 0);
+            }
+            y += shown * (kCardH + 6);
+            if (n > shown && dc)
+                Text(dc, (id ? L"+" + std::to_wstring(n - shown) + L" lagi" : L"+" + std::to_wstring(n - shown) + L" more"),
+                     D2D1::RectF(p.left, y - 2, p.right, y + 14), 11.0f, th.text3, ui::kCenter);
+            if (n > shown) y += 16;
+            y += 4;
+            continue;
+        }
+        // Stacked: the newest notice, with the edges of older ones peeking out under it.
+        const float peek = n > 2 ? 10.0f : n > 1 ? 5.0f : 0.0f;
+        if (dc) {
+            if (n > 2) FillRR(dc, D2D1::RectF(p.left + 16, y + kCardH - 4, p.right - 16, y + kCardH + 10), 10, Alpha(cardFill, 0.6f));
+            if (n > 1) FillRR(dc, D2D1::RectF(p.left + 8, y + kCardH - 4, p.right - 8, y + kCardH + 5), 11, Alpha(cardFill, 0.85f));
+            card(g, *g.items[0], D2D1::RectF(p.left, y, p.right, y + kCardH), kCalGroup0 + static_cast<int>(gi), n);
+            if (Hover(kCalGroup0 + static_cast<int>(gi)) || n == 1) {
+                // The clear button shows on hover (always for a single notice).
+                const D2D1_RECT_F x = D2D1::RectF(p.left - 4, y - 4, p.left + 14, y + 14);
+                if (Hover(kCalGroup0 + static_cast<int>(gi)) || Hover(kCalGroupClear0 + static_cast<int>(gi))) {
+                    HitArea(kCalGroupClear0 + static_cast<int>(gi), x);
+                    FillCircle(dc, (x.left + x.right) / 2, (x.top + x.bottom) / 2, 9, th.dark ? Rgba(70, 70, 74, 1) : Rgba(250, 250, 250, 1));
+                    GClose(dc, Inset(x, 6, 6), th.text2);
+                }
+            }
+        }
+        y += kCardH + peek + 8;
+    }
+    if (App::Get().Notices().size() > 0 && GroupNotices(App::Get().Notices()).size() > kMaxGroups) {
+        const size_t more = GroupNotices(App::Get().Notices()).size() - kMaxGroups;
+        if (dc)
+            Text(dc, id ? L"+" + std::to_wstring(more) + L" app lagi" : L"+" + std::to_wstring(more) + L" more apps",
+                 D2D1::RectF(p.left, y - 4, p.right, y + 12), 11.0f, th.text3, ui::kCenter);
+        y += 14;
+    }
+    return y - top;
 }
 
 void CalendarPanel::Shift(int months) {
@@ -902,26 +1024,7 @@ void CalendarPanel::DrawUI(ID2D1DeviceContext* dc) {
             Text(dc, mc::T(L"Hapus", L"Clear"), clr, 12.0f, th.accent, ui::kCenter);
         }
         y += 30;
-        const size_t n = ShownNotices();
-        if (n == 0) {
-            Text(dc, mc::T(L"Tidak ada notifikasi", L"No notifications"), D2D1::RectF(p.left, y, p.right, y + 36), 12.5f, th.text3,
-                 ui::kCenter);
-            y += 44;
-        } else {
-            for (size_t i = 0; i < n; ++i) {
-                const Notice& nt = notes[notes.size() - 1 - i];
-                const D2D1_RECT_F r = D2D1::RectF(p.left, y, p.right, y + 52);
-                FillRR(dc, r, 12, th.dark ? Rgba(255, 255, 255, 0.08f) : Rgba(255, 255, 255, 0.5f));
-                HitArea(kCalNotice0 + static_cast<int>(i), r);
-                wchar_t t[16];
-                swprintf(t, 16, id ? L"%02d.%02d" : L"%02d:%02d", nt.when.wHour, nt.when.wMinute);
-                Text(dc, nt.title, D2D1::RectF(r.left + 12, r.top + 7, r.right - 54, r.top + 25), 12.5f, th.text, ui::kLeft,
-                     DWRITE_FONT_WEIGHT_SEMI_BOLD);
-                Text(dc, t, D2D1::RectF(r.right - 52, r.top + 7, r.right - 10, r.top + 25), 11.0f, th.text3, ui::kRight);
-                Text(dc, nt.body, D2D1::RectF(r.left + 12, r.top + 25, r.right - 10, r.bottom - 7), 11.5f, th.text2);
-                y += 58;
-            }
-        }
+        y += Notices(dc, p, y);
     }
     y += 8;
     const D2D1_RECT_F r = D2D1::RectF(p.left, y, p.right, y + 30);
@@ -943,14 +1046,38 @@ void CalendarPanel::OnClick(int id) {
         return;
     case kCalClear:
         App::Get().ClearNotices();
+        expanded_.clear();
+        Resize();
+        return;
+    case kCalLess:
+        expanded_.clear();
         Resize();
         return;
     case kCalSettings:
         Close();
         sys::OpenSettingsPage(L"ms-settings:dateandtime");
         return;
-    default:
+    default: {
+        const auto groups = Groups();
+        if (id >= kCalGroup0 && id < kCalGroup0 + static_cast<int>(groups.size())) {
+            const NoticeGroup& g = groups[id - kCalGroup0];
+            if (g.items.size() > 1) {
+                // Spread the stack out, the way the Mac does.
+                expanded_ = g.key;
+                for (int i = 0; i < static_cast<int>(kMaxOpen); ++i) SetSpring(70000 + i, 0.0f);
+                Resize();
+            }
+            return;
+        }
+        if (id >= kCalGroupClear0 && id < kCalGroupClear0 + static_cast<int>(groups.size())) {
+            const std::wstring key = groups[id - kCalGroupClear0].key;
+            if (key == expanded_) expanded_.clear();
+            App::Get().ClearNotices(key);
+            Resize();
+            return;
+        }
         break;
+    }
     }
 }
 

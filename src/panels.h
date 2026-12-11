@@ -5,6 +5,8 @@
 #include "player.h"
 #include "sysinfo.h"
 
+#include <map>
+
 // A glass popup anchored under the right side of the menu bar. Closes when it loses focus.
 class Panel : public ImmSurface {
 public:
@@ -98,9 +100,26 @@ protected:
     void OnWheel(float notches) override;
     bool OnKey(WPARAM vk) override;
 
+public:
+    // Self-test: how the list looks now (groups shown, the one opened) and a click on a group.
+    size_t GroupsShownForTest() { return Groups().size(); }
+    const std::wstring& ExpandedForTest() const { return expanded_; }
+    void ClickGroupForTest(size_t i) { OnClick(100 + static_cast<int>(i)); }
+
 private:
     void Shift(int months);
+    // The notification list: groups by app, at most 4. Measures when dc is null.
+    float Notices(ID2D1DeviceContext* dc, const D2D1_RECT_F& p, float y);
+    std::vector<NoticeGroup> Groups();
+    ID2D1Bitmap1* GroupIcon(const NoticeGroup& g);
     int year_ = 2026, month_ = 1; // month shown, 1..12
+    std::wstring expanded_;       // the app whose notices are spread out ("" none)
+    struct Icon {
+        ComPtr<ID2D1Bitmap1> bmp;
+        uint64_t gen = 0;
+        bool tried = false;
+    };
+    std::map<std::wstring, Icon> icons_;
 };
 
 // The music popup under the menu bar's music icon: the song, its art, where it is, and its

@@ -228,7 +228,7 @@ std::vector<bt::Device> TestDevices() {
 }
 
 
-const wchar_t* kSnapStages[] = {L"desktop",        L"controlcenter",  L"calendar",       L"logomenu",       L"appmenu",        L"launcher-search", L"launcher-chrome",
+const wchar_t* kSnapStages[] = {L"desktop",        L"controlcenter",  L"calendar",       L"calendar-open",  L"logomenu",       L"appmenu",        L"launcher-search", L"launcher-chrome",
                                 L"launcher-grid",  L"settings-modules", L"settings-look", L"settings-dock",  L"settings-notify", L"settings-winanim",
                                 L"settings-system", L"settings-about", L"banner",        L"alert",          L"intro-hello",
                                 L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
@@ -859,8 +859,11 @@ void App::ApplyWindowsBanners() {
 void App::OnToasts() {
     for (auto& t : notify::Feed::Get().Take()) {
         Notice n;
-        n.title = t.app.empty() || t.app == t.title ? t.title : t.app + L": " + t.title;
+        n.title = t.title;
         n.body = t.body;
+        n.app = t.app;
+        n.aumid = t.aumid;
+        n.icon = t.icon;
         GetLocalTime(&n.when);
         notices_.push_back(n);
         if (notices_.size() > 50) notices_.erase(notices_.begin());
@@ -1068,7 +1071,7 @@ void App::SelfTestStep() {
     }
     case 2: {
         t.Check(dock_ && dock_->LaunchCount() == t.launchesBefore + 1, L"dock click on a pinned app launches it");
-        t.Check(!notices_.empty() && notices_.back().title == L"Discord: Rina", L"other app's notification reaches the list");
+        t.Check(!notices_.empty() && notices_.back().title == L"Rina" && notices_.back().app == L"Discord", L"other app's notification reaches the list");
         t.Check(banner_ && banner_->Visible(), L"other app's notification shows a banner");
         t.lines.push_back(L"INFO  notification reader: " + notify::Feed::Get().Status());
         // 5. Settings toggles: the knob moves over several frames, with no big first jump.
@@ -1172,6 +1175,31 @@ void App::SelfTestStep() {
             tray::FeedForTest(tray::Pack(NIM_DELETE, me, 7, 0, 0, L""));
             t.Check(hid && back && tray::Items().empty(), L"tray: icons hide, come back and go away when their app says");
             t.Check(!taskbar::IsTaskbarWindow(nullptr) && taskbar::ExplorerTray() != hwnd_, L"tray: MacClone never mistakes itself for the taskbar");
+        }
+        // 19. Notifications: grouped by app, newest app first; a stack opens and one app clears alone.
+        {
+            const auto keep = notices_;
+            notices_.clear();
+            AddTestNotice(L"Discord", L"discord", L"Rina", L"one", 0x5865F2);
+            Notify(L"MacClone", L"own notice");
+            AddTestNotice(L"Discord", L"discord", L"Dimas", L"two", 0x5865F2);
+            AddTestNotice(L"Mail", L"mail", L"Bank", L"three", 0x1E88E5);
+            const auto g = GroupNotices(notices_);
+            const bool grouped = g.size() == 3 && g[0].key == L"mail" && g[1].key == L"discord" && g[1].items.size() == 2 &&
+                                 g[1].items[0]->title == L"Dimas" && g[2].app == L"MacClone";
+            ToggleCalendar();
+            bool opened = false;
+            if (cal_) {
+                cal_->ClickGroupForTest(1);
+                opened = cal_->ExpandedForTest() == L"discord";
+            }
+            ClearNotices(L"discord");
+            const auto after = GroupNotices(notices_);
+            t.Check(grouped && opened && after.size() == 2 && notices_.size() == 2 && (!cal_ || cal_->ExpandedForTest().empty() ||
+                                                                                       cal_->GroupsShownForTest() == 2),
+                    L"notifications: grouped per app, a stack opens, one app clears alone");
+            if (cal_) cal_->Close();
+            notices_ = keep;
         }
         // 18. Control Center: sound output picker and the Night Light switch.
         {
@@ -1401,6 +1429,55 @@ void App::OnBluetooth() {
         }
         deviceHud_->Present(c);
     }
+}
+
+void App::AddTestNotice(const std::wstring& app, const std::wstring& aumid, const std::wstring& title,
+                        const std::wstring& body, unsigned rgb) {
+    Notice n;
+    n.app = app;
+    n.aumid = aumid;
+    n.title = title;
+    n.body = body;
+    GetLocalTime(&n.when);
+    // A plain rounded square in the app's colour stands in for its icon.
+    n.icon.w = n.icon.h = 32;
+    n.icon.px.assign(32 * 32 * 4, 0);
+    for (int y = 0; y < 32; ++y)
+        for (int x = 0; x < 32; ++x) {
+            const int dx = std::max(0, std::max(7 - x, x - 24)), dy = std::max(0, std::max(7 - y, y - 24));
+            if (dx * dx + dy * dy > 49) continue;
+            uint8_t* p = &n.icon.px[(y * 32 + x) * 4];
+            p[0] = rgb & 0xff;
+            p[1] = (rgb >> 8) & 0xff;
+            p[2] = (rgb >> 16) & 0xff;
+            p[3] = 255;
+        }
+    notices_.push_back(std::move(n));
+    if (cal_) cal_->Refresh();
+}
+
+std::vector<NoticeGroup> GroupNotices(const std::vector<Notice>& notes) {
+    std::vector<NoticeGroup> out;
+    for (auto it = notes.rbegin(); it != notes.rend(); ++it) {
+        const std::wstring key = !it->aumid.empty() ? it->aumid : !it->app.empty() ? it->app : L"MacClone";
+        auto g = std::find_if(out.begin(), out.end(), [&](const NoticeGroup& x) { return x.key == key; });
+        if (g == out.end()) {
+            out.push_back({key, it->app.empty() ? L"MacClone" : it->app, {}});
+            g = out.end() - 1;
+        }
+        g->items.push_back(&*it);
+    }
+    return out;
+}
+
+void App::ClearNotices(const std::wstring& groupKey) {
+    notices_.erase(std::remove_if(notices_.begin(), notices_.end(),
+                                  [&](const Notice& n) {
+                                      const std::wstring key = !n.aumid.empty() ? n.aumid : !n.app.empty() ? n.app : L"MacClone";
+                                      return key == groupKey;
+                                  }),
+                   notices_.end());
+    if (cal_) cal_->Refresh();
 }
 
 void App::Notify(const std::wstring& title, const std::wstring& body) {
@@ -2219,12 +2296,16 @@ void App::SnapshotStep() {
         ApplyConfig();
     }
     if (st == L"controlcenter" || st == L"light-controlcenter") ToggleControlCenter();
-    if (st == L"calendar") {
+    if (st == L"calendar" || st == L"calendar-open") {
         notices_.clear();
         Notify(L"Design review", L"Starts in 10 minutes in room 3.");
+        const wchar_t* msgs[3][2] = {{L"Rina", L"Udah sampe belum?"}, {L"Dimas", L"Gas main malem ini"}, {L"Rina", L"Oke aku tunggu di depan"}};
+        for (auto& m : msgs) AddTestNotice(L"Discord", L"com.squirrel.Discord.Discord", m[0], m[1], 0x5865F2);
         Notify(L"Download finished", L"final-report.pdf was saved.");
+        AddTestNotice(L"Mail", L"microsoft.windowslive.mail", L"Bank statement", L"Your December statement is ready.", 0x1E88E5);
         if (banner_) banner_->Show(false);
         ToggleCalendar();
+        if (st == L"calendar-open" && cal_) cal_->ClickGroupForTest(1);
     }
     if (st == L"logomenu" && bar_) click(bar_.get(), 20, MenuBarHeight() / bar_->Scale() / 2);
     if (st == L"launcher-search" && launcher_) {
