@@ -22,6 +22,7 @@
 #include "devicehud.h"
 #include "island.h"
 #include "stats.h"
+#include "privacy.h"
 #include "updater.h"
 #include "spotlight.h"
 #include "mission.h"
@@ -293,7 +294,7 @@ std::vector<bt::Device> TestDevices() {
 const wchar_t* kSnapStages[] = {L"desktop",        L"controlcenter",  L"calendar",       L"calendar-open",  L"logomenu",       L"appmenu",        L"launcher-search", L"spotlight-settings", L"spotlight-convert", L"launcher-chrome",
                                 L"launcher-grid",  L"settings-modules", L"settings-look", L"settings-dock",  L"settings-notify", L"settings-winanim",
                                 L"settings-system", L"settings-about", L"banner",        L"alert",          L"intro-hello",
-                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"switcher", L"quicklook-image", L"quicklook-text", L"livetext", L"shot-thumb", L"clip", L"focus", L"wallpaper", L"settings-wallpaper", L"settings-corners", L"island", L"island-player", L"island-device", L"island-power", L"bar-stats", L"stage", L"widgets", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
+                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"switcher", L"quicklook-image", L"quicklook-text", L"livetext", L"shot-thumb", L"clip", L"focus", L"wallpaper", L"settings-wallpaper", L"settings-corners", L"island", L"island-player", L"island-device", L"island-power", L"bar-stats", L"bar-privacy", L"island-camera", L"stage", L"widgets", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
 
 const wchar_t* kPhaseNames[6] = {L"Dock: pointer sweeps (magnify)", L"Control Center + calendar open/close",
                                  L"Launcher grid: page slides",     L"Settings: page and module changes",
@@ -432,6 +433,7 @@ bool App::Init(const std::wstring& cmd) {
     UpdateCaptureVisibility();
     sys::Start(hwnd_);
     bt::Start(hwnd_);
+    privacy::Start(hwnd_);
     taskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
     shellHookMsg_ = RegisterWindowMessageW(L"SHELLHOOK");
     RegisterShellHookWindow(hwnd_);
@@ -539,6 +541,7 @@ void App::Shutdown() {
     if (bottomSlot_) bottomSlot_->Remove();
     sys::Stop();
     bt::Stop();
+    privacy::Stop();
     tray::Stop();
     deviceHud_.reset();
     island_.reset();
@@ -1853,6 +1856,31 @@ void App::SelfTestStep() {
                     L"Menu bar stats: CPU from two reads, memory in use, speeds and sizes read well, the heaviest apps");
         }
 
+        // 37. Camera and microphone: Windows' entries read as app names, in use means started and
+        //     not stopped, and a new user of the camera opens the island.
+        {
+            const bool names = privacy::FriendlyName(L"C:#Program Files#Zoom#bin#Zoom.exe") == L"Zoom" &&
+                               privacy::FriendlyName(L"Microsoft.WindowsCamera_8wekyb3d8bbwe") == L"Camera" &&
+                               privacy::FriendlyName(L"C:#Users#me#AppData#Local#Discord#app-1.0#discord.exe") == L"Discord";
+            const bool use = privacy::InUse(133500000000000000ull, 0) && !privacy::InUse(133500000000000000ull, 133500000100000000ull) &&
+                             !privacy::InUse(0, 0);
+            std::vector<privacy::User> users = {{L"Zoom", true, true}};
+            privacy::SetTestUsers(&users);
+            privacyWas_.clear();
+            const bool keepGame = game_;
+            game_ = false;
+            OnPrivacy();
+            const bool dots = privacy::CameraOn() && privacy::MicOn();
+            const bool news = !island_ || (island_->StateForTest() == Island::kNews && island_->NewsForTest().kind == Island::kPrivacy &&
+                                           island_->NewsForTest().on);
+            if (island_) island_->EndNewsForTest();
+            privacy::SetTestUsers(nullptr);
+            OnPrivacy();
+            game_ = keepGame;
+            t.Check(names && use && dots && news && !privacy::CameraOn(),
+                    L"Camera and microphone: app names, in use or not, the dot and the island");
+        }
+
         // 28. Window tiling: halves, quarters and fill leave an even margin; Center keeps the size;
         //     a window tiled and then sent back gets its own size again.
         {
@@ -2414,6 +2442,29 @@ void App::OnUpdate() {
     }
     // A regular check that found nothing new, or couldn't reach GitHub, stays quiet.
     if (s.phase == update::Phase::UpToDate || s.phase == update::Phase::Failed) u.Dismiss();
+}
+
+void App::OnPrivacy() {
+    const std::vector<privacy::User> now = privacy::Users();
+    if (bar_) bar_->Invalidate();
+    // The island says so when an app starts using the camera or the microphone.
+    if (island_ && !game_) {
+        for (const privacy::User& u : now) {
+            auto was = std::find_if(privacyWas_.begin(), privacyWas_.end(), [&](const privacy::User& p) { return p.app == u.app; });
+            const bool camNew = u.camera && (was == privacyWas_.end() || !was->camera);
+            const bool micNew = u.mic && (was == privacyWas_.end() || !was->mic);
+            if (!camNew && !micNew) continue;
+            Island::Activity a;
+            a.kind = Island::kPrivacy;
+            a.on = camNew;
+            a.title = camNew ? (u.mic ? mc::T(L"Kamera dan mikrofon dipakai", L"Camera and microphone in use") : mc::T(L"Kamera dipakai", L"Camera in use"))
+                             : mc::T(L"Mikrofon dipakai", L"Microphone in use");
+            a.sub = u.app;
+            island_->News(a);
+            break;
+        }
+    }
+    privacyWas_ = now;
 }
 
 void App::OnBluetooth() {
@@ -3135,6 +3186,9 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
     case WM_MC_TRAY:
         if (bar_) bar_->OnTray();
         return 0;
+    case WM_MC_PRIVACY:
+        OnPrivacy();
+        return 0;
     case WM_DEVICECHANGE:
         // A device came or went (headphones connecting are one): read the Bluetooth list again.
         if (w == DBT_DEVNODES_CHANGED || w == DBT_DEVICEARRIVAL || w == DBT_DEVICEREMOVECOMPLETE) bt::Refresh();
@@ -3797,11 +3851,21 @@ void App::SnapshotStep() {
         if (st == L"quicklook-image") ocr::SetAvailableForTest(true); // shows "Copy Text" even where Windows can't read
         quicklook_->OpenNowForTest(f);
     }
+    if ((st == L"bar-privacy" || st == L"island-camera") && bar_) {
+        static std::vector<privacy::User> users = {{L"Zoom", true, true}};
+        privacy::SetTestUsers(&users);
+        privacyWas_.clear();
+        OnPrivacy();
+        if (st == L"bar-privacy") {
+            if (island_) island_->EndNewsForTest();
+            bar_->Invalidate();
+        }
+    }
     if (st == L"bar-stats" && bar_) {
         cfg_.barStatsNet = true;
         bar_->Invalidate();
     }
-    if (st.rfind(L"island", 0) == 0 && island_) {
+    if (st.rfind(L"island", 0) == 0 && st != L"island-camera" && island_) {
         media::SetTestSong(true);
         island_->OnMedia();
         island_->EndNewsForTest();

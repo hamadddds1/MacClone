@@ -210,6 +210,7 @@ void Config::Load() {
     menuBarGlass = ReadBool(path, L"MenuBar", L"Glass", true);
     deviceHud = ReadBool(path, L"MenuBar", L"DeviceHud", true);
     island = ReadBool(path, L"MenuBar", L"Island", true);
+    privacyDot = ReadBool(path, L"MenuBar", L"PrivacyDot", true);
     barStats = ReadBool(path, L"MenuBar", L"Stats", true);
     barStatsNet = ReadBool(path, L"MenuBar", L"StatsNetwork", false);
 
@@ -365,6 +366,7 @@ bool Config::Save() const {
     WriteBool(ini, L"MenuBar", L"Glass", menuBarGlass);
     WriteBool(ini, L"MenuBar", L"DeviceHud", deviceHud);
     WriteBool(ini, L"MenuBar", L"Island", island);
+    WriteBool(ini, L"MenuBar", L"PrivacyDot", privacyDot);
     WriteBool(ini, L"MenuBar", L"Stats", barStats);
     WriteBool(ini, L"MenuBar", L"StatsNetwork", barStatsNet);
 

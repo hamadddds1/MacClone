@@ -257,6 +257,16 @@ void Island::DrawNews(ID2D1DeviceContext* dc, const D2D1_RECT_F& r, float a) {
         }
         break;
     }
+    case kPrivacy: {
+        const D2D1_COLOR_F c = news_.on ? Green() : Rgba(255, 159, 10);
+        FillCircle(dc, cx, cy, 16, Alpha(c, 0.25f * a));
+        const D2D1_RECT_F g = D2D1::RectF(cx - 10, cy - 10, cx + 10, cy + 10);
+        if (news_.on) GCamera(dc, g, Alpha(c, a));
+        else GMic(dc, g, Alpha(c, a));
+        FillCircle(dc, r.right - 24, cy, 4.5f, Alpha(c, a));
+        textRight = r.right - 36;
+        break;
+    }
     case kFocus: {
         const D2D1_COLOR_F c = news_.on ? Rgba(94, 92, 230) : Rgba(99, 99, 102);
         FillCircle(dc, cx, cy, 16, Alpha(c, a));

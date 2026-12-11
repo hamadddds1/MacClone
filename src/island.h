@@ -11,14 +11,14 @@
 
 class Island : public ImmSurface {
 public:
-    enum Kind { kSong = 0, kDevice, kPower, kFocus };
+    enum Kind { kSong = 0, kDevice, kPower, kFocus, kPrivacy };
     struct Activity {
         Kind kind = kSong;
         std::wstring title, sub;
         int device = 0;      // bt::Kind for kDevice
         int focus = 0;       // focus::Mode for kFocus
         float level = -1;    // battery 0..1, -1 none
-        bool on = true;      // connected / charging / Focus on
+        bool on = true;      // connected / charging / Focus on / camera (kPrivacy: false = microphone)
     };
 
     bool Create();

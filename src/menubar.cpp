@@ -4,6 +4,7 @@
 
 #include "media.h"
 #include "stats.h"
+#include "privacy.h"
 #include "bt.h"
 #include "taskbar.h"
 
@@ -343,6 +344,16 @@ void MenuBar::DrawUI(ID2D1DeviceContext* dc) {
         ccRect_ = slot(kBarCC, 30);
         GControlCenter(dc, D2D1::RectF(ccRect_.left + 7, 5, ccRect_.left + 23, 21), fg);
     }
+    // Camera or microphone in use: a green or orange dot, like the Mac's.
+    if (c.privacyDot) {
+        const bool cam = privacy::CameraOn(), mic = privacy::MicOn();
+        if (cam || mic) {
+            const D2D1_RECT_F r = slot(kBarPrivacy, 18);
+            const float k = Pop(80050, cam ? 2 : 1);
+            const float cx = (r.left + r.right) / 2, cy = H / 2;
+            FillCircle(dc, cx, cy, 3.6f * k, cam ? Rgba(52, 199, 89) : Rgba(255, 159, 10));
+        }
+    }
     {
         const D2D1_RECT_F r = slot(kBarSearch, 28);
         GSearch(dc, D2D1::RectF(r.left + 6, 5, r.left + 22, 21), fg);
@@ -523,6 +534,26 @@ void MenuBar::OnClick(int id) {
     case kBarBattery:
         OpenBatteryMenu();
         return;
+    case kBarPrivacy: {
+        std::vector<MenuItem> m;
+        m.push_back(MenuItem::Header(mc::T(L"Kamera dan mikrofon", L"Camera and microphone")));
+        for (const privacy::User& u : privacy::Users()) {
+            MenuItem i = MenuItem::Act(u.app, nullptr);
+            i.shortcut = u.camera && u.mic ? mc::T(L"Kamera, mikrofon", L"Camera, microphone")
+                                           : u.camera ? mc::T(L"Kamera", L"Camera") : mc::T(L"Mikrofon", L"Microphone");
+            i.disabled = i.info = true;
+            m.push_back(i);
+        }
+        m.push_back(MenuItem::Sep());
+        m.push_back(MenuItem::Act(mc::T(L"Pengaturan Privasi…", L"Privacy Settings…"),
+                                  [] { sys::OpenSettingsPage(L"ms-settings:privacy-webcam"); }));
+        MenuPopup& menu = App::Get().Menu();
+        menu.onClosed = [this] { SetOpen(-1); };
+        menu.onSwitch = nullptr;
+        menu.Open(std::move(m), MenuAnchor(kBarPrivacy, -1), false, 260);
+        SetOpen(kBarPrivacy);
+        return;
+    }
     case kBarStats:
     case kBarNet:
         OpenStatsMenu(id);

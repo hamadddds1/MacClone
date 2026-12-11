@@ -1175,4 +1175,19 @@ void GDeviceKind(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c,
     }
 }
 
+void GCamera(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c) {
+    Unit u(dc, box);
+    dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(2.5f, 7, 15.5f, 17.5f), 2.6f, 2.6f), B(c));
+    auto g = Poly({P(16.5f, 11), P(21.5f, 7.8f), P(21.5f, 16.7f), P(16.5f, 13.5f)}, true);
+    if (g) dc->FillGeometry(g.Get(), B(c));
+}
+
+void GMic(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c) {
+    Unit u(dc, box);
+    dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(9, 2.5f, 15, 14.5f), 3, 3), B(c));
+    Arc(dc, 12, 11, 6.2f, 180, 360, c, 1.7f);
+    Line(dc, 12, 17.2f, 12, 21, c, 1.7f);
+    Line(dc, 8.8f, 21, 15.2f, 21, c, 1.7f);
+}
+
 } // namespace ui

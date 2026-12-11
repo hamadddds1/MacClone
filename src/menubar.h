@@ -111,5 +111,6 @@ enum : int {
     kBarFocus = 108,
     kBarStats = 109,
     kBarNet = 110,
+    kBarPrivacy = 111,
     kBarTrayIcon0 = 2000, // + index into the tray icon list
 };

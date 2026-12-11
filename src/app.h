@@ -3,6 +3,7 @@
 #include "config.h"
 #include "imm.h"
 #include "menu.h"
+#include "privacy.h"
 
 #include <memory>
 
@@ -179,6 +180,7 @@ public:
     WinAnim* Anim() { return winanim_.get(); }
     DeviceHud* Hud() { return deviceHud_.get(); }
     Island* GetIsland() { return island_.get(); }
+    void OnPrivacy();
 
     // The glass needs to know which screen areas it must keep fresh.
     void GlassChanged() { glassDirty_ = true; }
@@ -313,6 +315,7 @@ private:
     std::unique_ptr<UpdateCard> updateCard_;
     std::unique_ptr<DeviceHud> deviceHud_;
     std::unique_ptr<Island> island_;
+    std::vector<privacy::User> privacyWas_;
     std::vector<Notice> notices_;
 };
 
