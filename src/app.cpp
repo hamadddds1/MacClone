@@ -25,6 +25,7 @@
 #include "mission.h"
 #include "switcher.h"
 #include "quicklook.h"
+#include "stage.h"
 
 #include <dbt.h>
 #include <psapi.h>
@@ -240,7 +241,7 @@ std::vector<bt::Device> TestDevices() {
 const wchar_t* kSnapStages[] = {L"desktop",        L"controlcenter",  L"calendar",       L"calendar-open",  L"logomenu",       L"appmenu",        L"launcher-search", L"spotlight-settings", L"spotlight-convert", L"launcher-chrome",
                                 L"launcher-grid",  L"settings-modules", L"settings-look", L"settings-dock",  L"settings-notify", L"settings-winanim",
                                 L"settings-system", L"settings-about", L"banner",        L"alert",          L"intro-hello",
-                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"switcher", L"quicklook-image", L"quicklook-text", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
+                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"switcher", L"quicklook-image", L"quicklook-text", L"stage", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
 
 const wchar_t* kPhaseNames[6] = {L"Dock: pointer sweeps (magnify)", L"Control Center + calendar open/close",
                                  L"Launcher grid: page slides",     L"Settings: page and module changes",
@@ -496,6 +497,7 @@ void App::Shutdown() {
     mission_.reset();
     switcher_.reset();
     quicklook_.reset();
+    stage_.reset(); // brings back every window it set aside
     cal_.reset();
     cc_.reset();
     dock_.reset();
@@ -555,6 +557,15 @@ void App::ApplyModules() {
         if (!quicklook_->Create()) quicklook_.reset();
     } else if (!cfg_.quickLook && quicklook_) {
         quicklook_.reset();
+    }
+    if (cfg_.stageManager) {
+        if (!stage_) {
+            stage_ = std::make_unique<StageManager>();
+            if (!stage_->Create()) stage_.reset();
+        }
+        if (stage_) stage_->SetOn(true);
+    } else if (stage_) {
+        stage_.reset();
     }
     if (cfg_.modNotifications && !banner_) {
         banner_ = std::make_unique<Banner>();
@@ -1275,6 +1286,48 @@ void App::SelfTestStep() {
             t.Check(hid && back && tray::Items().empty(), L"tray: icons hide, come back and go away when their app says");
             t.Check(!taskbar::IsTaskbarWindow(nullptr) && taskbar::ExplorerTray() != hwnd_, L"tray: MacClone never mistakes itself for the taskbar");
         }
+        // 26. Stage Manager: turning it on keeps the front app and sends the others to the strip;
+        //     a click on a card swaps; another app coming to the front swaps; off brings all back.
+        {
+            std::vector<std::wstring> order = {L"a", L"b", L"c"};
+            stage::Touch(order, L"c");
+            stage::Touch(order, L"new");
+            const bool touch = order == std::vector<std::wstring>{L"new", L"c", L"a", L"b"};
+            std::vector<AppWindow> list;
+            const wchar_t* keys[3] = {L"stage-a", L"stage-b", L"stage-c"};
+            for (int i = 0; i < 3; ++i) {
+                AppWindow w;
+                w.hwnd = CreateWindowExW(0, L"STATIC", keys[i], WS_OVERLAPPEDWINDOW | WS_VISIBLE, 200 + i * 60, 160 + i * 40, 520, 340, nullptr,
+                                         nullptr, GetModuleHandleW(nullptr), nullptr);
+                w.key = keys[i];
+                list.push_back(w);
+            }
+            auto iconic = [&](int i) { return IsIconic(list[i].hwnd) != FALSE; };
+            bool on = false, swap = false, follow = false, off = false;
+            {
+                StageManager sm;
+                if (sm.Create()) {
+                    sm.SetSourceForTest([&] { return list; });
+                    // Nothing of ours is in front, so the first visible app stays.
+                    SetForegroundWindow(hwnd_);
+                    sm.SetOn(true);
+                    on = sm.FrontForTest() == L"stage-a" && !iconic(0) && iconic(1) && iconic(2) && sm.CardsForTest() == 2 &&
+                         sm.CardKeyForTest(0) == L"stage-b" && sm.CardKeyForTest(1) == L"stage-c";
+                    sm.ClickForTest(0);
+                    swap = sm.FrontForTest() == L"stage-b" && iconic(0) && !iconic(1) && iconic(2) && sm.CardKeyForTest(0) == L"stage-a";
+                    ShowWindow(list[2].hwnd, SW_RESTORE);
+                    sm.ForegroundChanged(list[2].hwnd);
+                    follow = sm.FrontForTest() == L"stage-c" && iconic(1) && !iconic(2) && sm.CardKeyForTest(0) == L"stage-b" &&
+                             sm.CardsForTest() == 2;
+                    sm.SetOn(false);
+                    off = !iconic(0) && !iconic(1) && !iconic(2) && !sm.Visible();
+                }
+            }
+            for (auto& w : list) DestroyWindow(w.hwnd);
+            t.Check(touch && on, L"Stage Manager: turning it on keeps the front app and puts the others in the strip");
+            t.Check(swap && follow, L"Stage Manager: a click on the strip, or another app in front, swaps them");
+            t.Check(off, L"Stage Manager: turning it off brings every window back");
+        }
         // 25. Quick Look: Space only in Explorer's file list; pictures, text and folders read right.
         {
             using switcher::QlAction;
@@ -1917,6 +1970,13 @@ void App::RegisterHotkeys() {
     }
 }
 
+void App::SetStageManager(bool on) {
+    if (cfg_.stageManager == on) return;
+    cfg_.stageManager = on;
+    cfg_.Save();
+    ApplyModules();
+}
+
 void App::ToggleMission() {
     if (!mission_) {
         mission_ = std::make_unique<MissionControl>();
@@ -1945,6 +2005,7 @@ void CALLBACK App::WinEventProc(HWINEVENTHOOK hook, DWORD ev, HWND h, LONG obj, 
 void App::OnForeground(HWND h) {
     if (!h || apps::IsOwnWindow(h)) return;
     if (quicklook_) quicklook_->ForegroundChanged(h);
+    if (stage_) stage_->ForegroundChanged(h);
     tray::KeepOnTop();
     lastApp_ = h;
     if (bar_) bar_->OnForeground(h);
@@ -1988,6 +2049,7 @@ void App::CheckFullscreen() {
     fullscreen_ = fs;
     game_ = game;
     switcher::SetBlocked(game);
+    if (stage_) stage_->SetBlocked(game);
     // By default the dock and menu bar stay on top of full-screen apps, like the Windows taskbar.
     const bool hide = fs && (cfg_.hideInFullscreen || (cfg_.hideInGames && game));
     if (bar_) bar_->SetSuppressed(hide);
@@ -2728,6 +2790,26 @@ void App::SnapshotStep() {
             if (!mission_->Create()) mission_.reset();
         }
         if (mission_) mission_->OpenForTest(wins);
+    }
+    if (st == L"stage") {
+        // A few stand-in apps with real apps' icons; the first stays in front.
+        static std::vector<AppWindow> demo;
+        static StageManager sm;
+        const wchar_t* names[4] = {L"Notes", L"Notepad", L"Registry Editor", L"Control Panel"};
+        const wchar_t* keys[4] = {L"c:\\windows\\system32\\write.exe", L"c:\\windows\\system32\\notepad.exe", L"c:\\windows\\regedit.exe",
+                                  L"c:\\windows\\system32\\control.exe"};
+        const RECT m = MonitorRect();
+        for (int i = 0; i < 4; ++i) {
+            AppWindow w;
+            w.hwnd = CreateWindowExW(0, L"STATIC", names[i], WS_OVERLAPPEDWINDOW | WS_VISIBLE, m.left + 360 + i * 30, m.top + 120 + i * 20,
+                                     900 - i * 120, 620 - i * 60, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+            w.key = keys[i];
+            demo.push_back(w);
+        }
+        if (sm.Create()) {
+            sm.SetSourceForTest([] { return demo; });
+            sm.SetOn(true);
+        }
     }
     if ((st == L"quicklook-image" || st == L"quicklook-text") && quicklook_) {
         wchar_t tmp[MAX_PATH] = {};

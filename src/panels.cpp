@@ -89,6 +89,7 @@ enum : int {
     kCcSaver = 23,
     kCcAirplane = 24,
     kCcSoundSettings = 25,
+    kCcStage = 26,
     kCcOut0 = 300,
     kCcNet0 = 100,
     kCcBt0 = 200,
@@ -163,7 +164,7 @@ float ControlCenter::PanelH() {
         const size_t n = std::min<size_t>(outs_.size(), 8);
         return 12 + 34 + 8 + (n ? n * 38.0f : 40.0f) + 8 + 36 + 8;
     }
-    return 12 + 136 + 10 + kSwitchH + 10 + 64 + 10 + 64 + 10 + kMusicH + 10 + 30 + 6;
+    return 12 + 136 + 10 + kSwitchH + 10 + kStageH + 10 + 64 + 10 + 64 + 10 + kMusicH + 10 + 30 + 6;
 }
 
 void ControlCenter::Tile(ID2D1DeviceContext* dc, const D2D1_RECT_F& r) {
@@ -309,6 +310,22 @@ void ControlCenter::DrawMain(ID2D1DeviceContext* dc, const D2D1_RECT_F& p) {
         }
     }
     y += kSwitchH + 10;
+
+    // Stage Manager: a wide switch, like the Mac's.
+    {
+        const bool on = App::Get().StageManagerOn();
+        const D2D1_RECT_F t = D2D1::RectF(p.left, y, p.right, y + kStageH);
+        Tile(dc, t);
+        HitArea(kCcStage, t);
+        if (Hover(kCcStage)) FillRR(dc, t, 14, th.hover);
+        const float cy = (t.top + t.bottom) / 2;
+        Circle(dc, kCcStage, t.left + 24, cy, 30, on, GStage);
+        Text(dc, L"Stage Manager", D2D1::RectF(t.left + 46, cy - 15, t.right - 10, cy + 1), 12.5f, th.text, ui::kLeft,
+             DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        Text(dc, on ? mc::T(L"Nyala", L"On") : mc::T(L"Mati", L"Off"), D2D1::RectF(t.left + 46, cy, t.right - 10, cy + 15), 11.0f,
+             th.text2);
+    }
+    y += kStageH + 10;
 
     // Display.
     {
@@ -675,6 +692,10 @@ void ControlCenter::OnClick(int id) {
     case kCcSettings:
         Close();
         App::Get().OpenSettings();
+        return;
+    case kCcStage:
+        App::Get().SetStageManager(!App::Get().StageManagerOn());
+        Repaint();
         return;
     default:
         if (id >= kCcBt0 && id < kCcBt0 + static_cast<int>(bt_.size())) {

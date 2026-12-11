@@ -84,6 +84,7 @@ private:
     int night_ = -1, saver_ = -1, airplane_ = -1; // -1: not available here
     std::vector<sys::AudioOut> outs_;
     static constexpr float kSwitchH = 76.0f;
+    static constexpr float kStageH = 54.0f;
 };
 
 class CalendarPanel : public Panel {

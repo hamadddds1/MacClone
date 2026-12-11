@@ -14,6 +14,7 @@ class Launcher;
 class MissionControl;
 class AppSwitcher;
 class QuickLook;
+class StageManager;
 class SettingsWindow;
 class ChatWindow;
 class MusicPanel;
@@ -75,6 +76,9 @@ public:
     void OnFullscreenNotice() { CheckFullscreen(); }
     void RunHotCorner(int corner);
     void ToggleMission();
+    // Stage Manager on or off, saved.
+    void SetStageManager(bool on);
+    bool StageManagerOn() const { return cfg_.stageManager; }
 
     // Primary monitor and its full rectangle (pixels).
     HMONITOR Monitor() const { return monitor_; }
@@ -234,6 +238,7 @@ private:
     std::unique_ptr<MissionControl> mission_;
     std::unique_ptr<AppSwitcher> switcher_;
     std::unique_ptr<QuickLook> quicklook_;
+    std::unique_ptr<StageManager> stage_;
     std::unique_ptr<SettingsWindow> settings_;
     std::unique_ptr<ChatWindow> chat_;
     std::unique_ptr<MusicPanel> music_; // made the first time it opens

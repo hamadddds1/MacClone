@@ -1155,6 +1155,12 @@ void GLeaf(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c) {
     Line(dc, 5, 19, 14, 10, c, 1.5f);
 }
 
+void GStage(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c) {
+    Unit u(dc, box);
+    dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(8.5f, 5, 21.5f, 19), 2, 2), B(c), 1.7f);
+    for (int i = 0; i < 3; ++i) dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(2.5f, 5 + i * 5.2f, 6, 8.6f + i * 5.2f), 0.9f, 0.9f), B(c));
+}
+
 // The glyph for a Bluetooth device kind (bt::Kind order).
 void GDeviceKind(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c, int kind) {
     switch (kind) {

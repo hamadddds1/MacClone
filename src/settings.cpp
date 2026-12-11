@@ -1083,6 +1083,10 @@ void SettingsWindow::PageLauncher(ID2D1DeviceContext* dc) {
     ToggleRow(dc, kIdW + 26, L"Quick Look",
               mc::T(L"Pilih file di File Explorer lalu tekan Spasi untuk lihat isinya", L"Select a file in File Explorer and press Space to see it"),
               c.quickLook);
+    ToggleRow(dc, kIdW + 27, L"Stage Manager",
+              mc::T(L"Satu app di tengah, app lain jadi gambar kecil di kiri. Bisa juga dari Control Center",
+                    L"One app in the middle, the others as small pictures on the left. Also in Control Center"),
+              c.stageManager);
     if (ButtonRow(dc, kIdW + 30, mc::T(L"App baru belum muncul?", L"New app missing?"), mc::T(L"Muat ulang daftar", L"Reload list")))
         App::Get().ReindexApps();
 }
