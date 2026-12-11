@@ -6,6 +6,7 @@
 #include <mmdeviceapi.h>
 #include <wincodec.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <complex>
@@ -143,6 +144,8 @@ const Command kSeek = static_cast<Command>(99);
 bool g_readerStarted = false;
 std::atomic<bool> g_available{false};
 bool g_test = false;
+std::vector<Source> g_sources;
+std::wstring g_chosen;
 
 void Post() {
     if (g_notify) PostMessageW(g_notify, WM_MC_MEDIA, 0, 0);
@@ -228,8 +231,7 @@ public:
                 cmds.assign(g_cmds.begin(), g_cmds.end());
                 g_cmds.clear();
             }
-            Obj session;
-            Call<HRESULT>(manager_.p, 6, session.Out()); // GetCurrentSession
+            Obj session = Pick();
             for (const auto& c : cmds) Do(session.p, c.first, c.second);
             if (!cmds.empty()) Sleep(120); // let the player act before reading it back
             Read(session.p);
@@ -237,6 +239,61 @@ public:
     }
 
 private:
+    static bool IsPlaying(void* session) {
+        Obj info;
+        int status = 0;
+        if (session && SUCCEEDED(Call<HRESULT>(session, 9, info.Out())) && info) Call<HRESULT>(info.p, 7, &status);
+        return status == 4;
+    }
+
+    // Lists every session, publishes one line per app, and returns the one to control.
+    Obj Pick() {
+        Obj cur;
+        Call<HRESULT>(manager_.p, 6, cur.Out()); // GetCurrentSession
+        std::vector<Obj> objs;
+        std::vector<Source> all;
+        Obj list;
+        if (SUCCEEDED(Call<HRESULT>(manager_.p, 7, list.Out())) && list) { // GetSessions
+            UINT32 n = 0;
+            Call<HRESULT>(list.p, 7, &n);
+            for (UINT32 i = 0; i < n && i < 16; ++i) {
+                Obj s;
+                if (FAILED(Call<HRESULT>(list.p, 6, i, s.Out())) || !s) continue;
+                all.push_back({Str(s.p, 6), IsPlaying(s.p)});
+                objs.push_back(std::move(s));
+            }
+        }
+        int current = -1;
+        if (cur) {
+            const std::wstring id = Str(cur.p, 6);
+            for (size_t i = 0; i < all.size() && current < 0; ++i)
+                if (all[i].app == id) current = static_cast<int>(i);
+        }
+        // One line per app for the picker.
+        std::vector<Source> apps;
+        for (const auto& a : all) {
+            auto it = std::find_if(apps.begin(), apps.end(), [&](const Source& x) { return x.app == a.app; });
+            if (it == apps.end()) apps.push_back(a);
+            else it->playing = it->playing || a.playing;
+        }
+        std::wstring chosen;
+        bool changed = false;
+        {
+            std::lock_guard<std::mutex> lock(g_m);
+            if (g_test) return Obj();
+            chosen = g_chosen;
+            changed = apps.size() != g_sources.size();
+            for (size_t i = 0; !changed && i < apps.size(); ++i)
+                changed = apps[i].app != g_sources[i].app || apps[i].playing != g_sources[i].playing;
+            if (changed) g_sources = apps;
+        }
+        if (changed) Post();
+        if (all.empty()) return cur; // no list (older Windows): Windows' current session
+        const int pick = PickSession(all, current, chosen);
+        if (pick < 0) return Obj();
+        return std::move(objs[static_cast<size_t>(pick)]);
+    }
+
     void Do(void* session, Command c, double seek) {
         if (!session) {
             // No session to talk to: media keys still reach most players.
@@ -568,6 +625,55 @@ Art CurrentArt() {
 
 bool Available() { return g_available || g_test; }
 
+int PickSession(const std::vector<Source>& list, int current, const std::wstring& chosen) {
+    if (list.empty()) return -1;
+    if (!chosen.empty()) {
+        int first = -1;
+        for (size_t i = 0; i < list.size(); ++i)
+            if (list[i].app == chosen) {
+                if (list[i].playing) return static_cast<int>(i); // two tabs of one browser: the one playing
+                if (first < 0) first = static_cast<int>(i);
+            }
+        if (first >= 0) return first;
+    }
+    if (current >= 0 && current < static_cast<int>(list.size()) && list[static_cast<size_t>(current)].playing) return current;
+    for (size_t i = 0; i < list.size(); ++i)
+        if (list[i].playing) return static_cast<int>(i);
+    return current >= 0 && current < static_cast<int>(list.size()) ? current : 0;
+}
+
+std::vector<Source> Sources() {
+    std::lock_guard<std::mutex> lock(g_m);
+    return g_sources;
+}
+
+std::wstring Chosen() {
+    std::lock_guard<std::mutex> lock(g_m);
+    return g_chosen;
+}
+
+void Choose(const std::wstring& app) {
+    {
+        std::lock_guard<std::mutex> lock(g_m);
+        g_chosen = app;
+        if (g_test) {
+            // Show the picked app at once, so the self-test and snapshots see the change.
+            if (!app.empty()) g_now.app = app;
+            Post();
+            return;
+        }
+        g_refresh = true;
+        StartReader();
+    }
+    g_cv.notify_all();
+}
+
+void SetTestSources(const std::vector<Source>& list) {
+    std::lock_guard<std::mutex> lock(g_m);
+    g_sources = list;
+    Post();
+}
+
 void Send(Command c) {
     {
         std::lock_guard<std::mutex> lock(g_m);
@@ -630,7 +736,11 @@ bool Hearing() { return g_hearing; }
 void SetTestSong(bool on) {
     std::lock_guard<std::mutex> lock(g_m);
     g_test = on;
-    if (!on) return;
+    if (!on) {
+        g_sources.clear();
+        g_chosen.clear();
+        return;
+    }
     NowPlaying n;
     n.has = true;
     n.title = L"Midnight City Lights";

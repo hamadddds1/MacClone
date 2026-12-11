@@ -124,6 +124,8 @@ public:
     void OpenChat();
     // Live Text: freeze the screen, drag over some text, and it is copied (Win+Shift+T).
     void StartLiveText();
+    // A music shortcut: 0 play/pause, 1 previous, 2 next. Goes to the app MacClone controls.
+    void MusicKey(int which);
     // The frozen-screen picker (made on first use), shared by Live Text, screenshots and the colour picker.
     ScreenPicker* Picker();
     // The screenshot thumbnail in the corner (null when turned off).

@@ -58,6 +58,7 @@ const int kHotkeyMission = 2;
 const int kHotkeyTile0 = 10; // left, right, fill, back: 10..13
 const int kHotkeyLiveText = 14;
 const int kHotkeyClip = 15;
+const int kHotkeyMusic0 = 16; // play/pause, previous, next: 16..18
 const UINT_PTR kTimerPeek = 1, kTimerBench = 2, kTimerIdleTest = 3, kTimerStartBench = 4, kTimerSnapshot = 6, kTimerSelfTest = 7;
 // After a screenshot key: how long captures see MacClone, then how long until the live glass
 // takes a new picture (so it never blurs a picture of MacClone itself).
@@ -295,7 +296,7 @@ std::vector<bt::Device> TestDevices() {
 const wchar_t* kSnapStages[] = {L"desktop",        L"controlcenter",  L"calendar",       L"calendar-open",  L"logomenu",       L"appmenu",        L"launcher-search", L"spotlight-settings", L"spotlight-convert", L"launcher-chrome",
                                 L"launcher-grid",  L"settings-modules", L"settings-look", L"settings-dock",  L"settings-notify", L"settings-winanim",
                                 L"settings-system", L"settings-about", L"banner",        L"alert",          L"intro-hello",
-                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"switcher", L"quicklook-image", L"quicklook-text", L"livetext", L"shot-thumb", L"clip", L"focus", L"wallpaper", L"settings-wallpaper", L"settings-corners", L"island", L"island-player", L"island-device", L"island-power", L"bar-stats", L"bar-privacy", L"island-camera", L"calendar-events", L"stage", L"widgets", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
+                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"switcher", L"quicklook-image", L"quicklook-text", L"livetext", L"shot-thumb", L"clip", L"focus", L"wallpaper", L"settings-wallpaper", L"settings-corners", L"island", L"island-player", L"island-device", L"island-power", L"bar-stats", L"bar-privacy", L"island-camera", L"calendar-events", L"music-sources", L"stage", L"widgets", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
 
 const wchar_t* kPhaseNames[6] = {L"Dock: pointer sweeps (magnify)", L"Control Center + calendar open/close",
                                  L"Launcher grid: page slides",     L"Settings: page and module changes",
@@ -524,6 +525,7 @@ void App::Shutdown() {
         for (int i = 0; i < 4; ++i) UnregisterHotKey(hwnd_, kHotkeyTile0 + i);
         UnregisterHotKey(hwnd_, kHotkeyLiveText);
         UnregisterHotKey(hwnd_, kHotkeyClip);
+        for (int i = 0; i < 3; ++i) UnregisterHotKey(hwnd_, kHotkeyMusic0 + i);
         UnregisterHotKey(hwnd_, kHotkeyMission);
         DeregisterShellHookWindow(hwnd_);
     }
@@ -2427,6 +2429,38 @@ void App::SelfTestStep() {
         const bool flipped = media::Current().playing != was;
         media::Send(media::Command::PlayPause);
         t.Check(flipped && media::Current().playing == was, L"music: play/pause shows the new state at once");
+
+        // 40. Music control: the playing app wins over a paused one, a picked app wins over both,
+        //     the popup's chips pick and unpick it, and the shortcut reaches the player.
+        {
+            using S = media::Source;
+            const std::vector<S> two = {{L"chrome", false}, {L"Spotify.exe", true}};
+            const std::vector<S> tabs = {{L"chrome", false}, {L"Spotify.exe", false}, {L"chrome", true}};
+            const bool logic = media::PickSession(two, 0, L"") == 1 && media::PickSession(two, 0, L"chrome") == 0 &&
+                               media::PickSession(two, 0, L"gone.exe") == 1 &&
+                               media::PickSession({{L"a", false}, {L"b", false}}, 1, L"") == 1 &&
+                               media::PickSession(tabs, 1, L"chrome") == 2 && media::PickSession({}, -1, L"") == -1;
+            media::SetTestSources({{L"Spotify.exe", true}, {L"chrome", false}});
+            bool chips = false;
+            if (music_) {
+                music_->OnMedia();
+                music_->ClickForTest(MusicPanel::kSourceChip0 + 2);
+                const bool picked = media::Chosen() == L"chrome" && media::Current().app == L"chrome";
+                music_->ClickForTest(MusicPanel::kSourceChip0 + 2); // the same chip again: back to automatic
+                const bool unpicked = media::Chosen().empty();
+                music_->ClickForTest(MusicPanel::kSourceChip0 + 1);
+                music_->ClickForTest(MusicPanel::kSourceChip0); // Auto
+                chips = picked && unpicked && media::Chosen().empty();
+            }
+            const bool before = media::Current().playing;
+            MusicKey(0);
+            const bool keyFlips = media::Current().playing != before;
+            MusicKey(0);
+            media::SetTestSources({});
+            if (music_) music_->OnMedia();
+            t.Check(logic && chips && keyFlips && media::Current().playing == before,
+                    L"Music control: follows the app that plays, a picked app wins, chips pick it, the shortcut plays and pauses");
+        }
         SetTimer(hwnd_, kTimerSelfTest, 6500, nullptr);
         break;
     }
@@ -2978,6 +3012,18 @@ bool App::HotCornerKeysOk(int need, bool ctrl, bool alt, bool shift) {
 
 // ---- events ----------------------------------------------------------------------------------
 
+void App::MusicKey(int which) {
+    const media::Command cmds[3] = {media::Command::PlayPause, media::Command::Prev, media::Command::Next};
+    if (which < 0 || which > 2) return;
+    if (!media::Available()) {
+        // No media sessions on this PC: the plain media keys still reach most players.
+        const sys::MediaKey keys[3] = {sys::MediaKey::PlayPause, sys::MediaKey::Prev, sys::MediaKey::Next};
+        sys::Media(keys[which]);
+        return;
+    }
+    media::Send(cmds[which]);
+}
+
 void App::RegisterHotkeys() {
     UnregisterHotKey(hwnd_, kHotkeyLauncher);
     if (launcher_)
@@ -3002,6 +3048,12 @@ void App::RegisterHotkeys() {
     UnregisterHotKey(hwnd_, kHotkeyClip);
     if (cfg_.clipHistory && !RegisterHotKey(hwnd_, kHotkeyClip, MOD_WIN | MOD_ALT | MOD_NOREPEAT, 'V'))
         mc::Log(L"The clipboard history shortcut (Win+Alt+V) is taken by another app");
+    const UINT musicKeys[3] = {VK_SPACE, VK_OEM_COMMA, VK_OEM_PERIOD};
+    for (int i = 0; i < 3; ++i) {
+        UnregisterHotKey(hwnd_, kHotkeyMusic0 + i);
+        if (cfg_.musicKeys && !RegisterHotKey(hwnd_, kHotkeyMusic0 + i, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, musicKeys[i]))
+            mc::Log(L"A music shortcut (Ctrl+Alt+Space, comma or period) is taken by another app");
+    }
 }
 
 void App::SetStageManager(bool on) {
@@ -3337,6 +3389,8 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
             ToggleClip();
         } else if (w == kHotkeyLiveText && !game_)
             StartLiveText();
+        else if (w >= static_cast<WPARAM>(kHotkeyMusic0) && w < static_cast<WPARAM>(kHotkeyMusic0 + 3))
+            MusicKey(static_cast<int>(w - kHotkeyMusic0));
         return 0;
     case WM_MC_SHOT:
         OnShotReady(reinterpret_cast<shot::Ready*>(l));
@@ -4194,6 +4248,10 @@ void App::SnapshotStep() {
     }
     if (st == L"chat-empty") OpenChat();
     if ((st == L"player" || st == L"light-player") && !MusicOpen()) ToggleMusic(false);
+    if (st == L"music-sources") {
+        media::SetTestSources({{L"Spotify.exe", true}, {L"chrome", false}, {L"Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic", false}});
+        if (!MusicOpen()) ToggleMusic(false);
+    }
     if (st == L"chat-working" || st == L"chat-done" || st == L"chat-activity" || st == L"light-chat") {
         OpenChat();
         if (chat_)

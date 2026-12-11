@@ -50,6 +50,22 @@ Art CurrentArt();
 // True once a reader for Windows' media sessions is available on this PC.
 bool Available();
 
+// Every app that tells Windows what it plays, one line per app. MacClone controls one of them:
+// the one picked by hand, or (automatic) the one actually playing, so a paused browser tab never
+// steals the controls from Spotify.
+struct Source {
+    std::wstring app;
+    bool playing = false;
+};
+std::vector<Source> Sources();
+std::wstring Chosen();                 // the app picked by hand; empty means automatic
+void Choose(const std::wstring& app);  // empty: automatic
+// Which of the sessions to control: the chosen app when it has one, else Windows' current one if
+// it plays, else the first that plays, else Windows' current one. -1 when there are none.
+int PickSession(const std::vector<Source>& list, int current, const std::wstring& chosen);
+// Tests: a fixed list of sources (with SetTestSong on).
+void SetTestSources(const std::vector<Source>& list);
+
 enum class Command { PlayPause, Next, Prev };
 void Send(Command c);
 void Seek(double seconds);

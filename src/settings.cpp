@@ -1180,6 +1180,10 @@ void SettingsWindow::PageLauncher(ID2D1DeviceContext* dc) {
               mc::T(L"Win+Alt+V: semua yang lu salin, tinggal pilih buat tempel. Cuma di memori, gak disimpan ke disk",
                     L"Win+Alt+V: everything you copied, pick one to paste. Kept in memory only, never saved to disk"),
               c.clipHistory);
+    ToggleRow(dc, kIdW + 33, mc::T(L"Pintasan musik", L"Music shortcuts"),
+              mc::T(L"Ctrl+Alt+Spasi: putar/jeda, Ctrl+Alt+, dan Ctrl+Alt+.: lagu sebelum/berikutnya, di app apa saja",
+                    L"Ctrl+Alt+Space: play or pause, Ctrl+Alt+, and Ctrl+Alt+.: previous or next song, in any app"),
+              c.musicKeys);
     ToggleRow(dc, kIdW + 27, L"Stage Manager",
               mc::T(L"Satu app di tengah, app lain jadi gambar kecil di kiri. Bisa juga dari Control Center",
                     L"One app in the middle, the others as small pictures on the left. Also in Control Center"),

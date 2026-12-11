@@ -225,6 +225,7 @@ void Config::Load() {
     liveText = ReadBool(path, L"LiveText", L"On", true);
     shotThumb = ReadBool(path, L"Screenshots", L"Thumbnail", true);
     clipHistory = ReadBool(path, L"Clipboard", L"History", true);
+    musicKeys = ReadBool(path, L"Music", L"Hotkeys", true);
     focusMode = Clampi(ReadInt(path, L"Focus", L"Mode", 0), 0, 4);
     focusUntil = std::max(0, ReadInt(path, L"Focus", L"Until", 0));
     focusAuto = ReadBool(path, L"Focus", L"Auto", false);
@@ -383,6 +384,7 @@ bool Config::Save() const {
     WriteBool(ini, L"LiveText", L"On", liveText);
     WriteBool(ini, L"Screenshots", L"Thumbnail", shotThumb);
     WriteBool(ini, L"Clipboard", L"History", clipHistory);
+    WriteBool(ini, L"Music", L"Hotkeys", musicKeys);
     WriteInt(ini, L"Focus", L"Mode", focusMode);
     WriteInt(ini, L"Focus", L"Until", focusUntil);
     WriteBool(ini, L"Focus", L"Auto", focusAuto);

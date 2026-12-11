@@ -91,6 +91,7 @@ struct Config {
     bool stageManager = false;
     bool tileKeys = true;        // Ctrl+Alt+Left/Right/Enter/Down tile the window in front
     bool clipHistory = true;     // Win+Alt+V: everything copied lately, kept in memory only
+    bool musicKeys = true;       // Ctrl+Alt+Space play/pause, Ctrl+Alt+, back, Ctrl+Alt+. next
     // Focus (focus.h): the one that's on (0 off), when it ends (unix time, 0 = until turned off),
     // whether it came on by the Sleep schedule, and whether Windows' own Do Not Disturb was on before.
     int focusMode = 0;

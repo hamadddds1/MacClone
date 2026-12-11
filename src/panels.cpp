@@ -1337,6 +1337,19 @@ D2D1_RECT_F Grown(const D2D1_RECT_F& r, float k) {
 
 bool MusicPanel::Create() { return CreatePanel(L"MacClone.Music", L"MacClone Music"); }
 
+float MusicPanel::PanelH() {
+    // A row of app chips only when more than one app plays something.
+    lastH_ = media::Sources().size() > 1 ? 204.0f : 170.0f;
+    return lastH_;
+}
+
+void MusicPanel::OnMedia() {
+    if (!IsOpen()) return;
+    const float want = media::Sources().size() > 1 ? 204.0f : 170.0f;
+    if (want != lastH_) Resize();
+    else Repaint();
+}
+
 void MusicPanel::OnOpen() {
     seekPreview_ = -1;
     media::Refresh();
@@ -1352,6 +1365,16 @@ void MusicPanel::OnClick(int id) {
         if (!App::Get().Cfg().reduceMotion) SetSpring(kMpPress, 0.82f);
         break;
     case kMpNext: media::Send(media::Command::Next); break;
+    default:
+        if (id >= kSourceChip0 && id <= kSourceChip0 + kMaxSourceApps) {
+            const auto src = media::Sources();
+            const int i = id - kSourceChip0 - 1;
+            // Automatic, or the app tapped. Tapping the app already picked goes back to automatic.
+            std::wstring app = i >= 0 && i < static_cast<int>(src.size()) ? src[static_cast<size_t>(i)].app : L"";
+            if (app == media::Chosen()) app.clear();
+            media::Choose(app);
+        }
+        break;
     }
     Repaint();
 }
@@ -1423,8 +1446,35 @@ void MusicPanel::DrawUI(ID2D1DeviceContext* dc) {
         FillRR(dc, D2D1::RectF(p.left, py - 2, p.right, py + 2), 4, th.dark ? Rgba(255, 255, 255, 0.10f) : Rgba(0, 0, 0, 0.07f));
     }
 
+    // Which app to control, when more than one plays: Automatic, then each app.
+    const auto sources = media::Sources();
+    float chipsH = 0;
+    if (sources.size() > 1) {
+        chipsH = 34;
+        const std::wstring chosen = media::Chosen();
+        const int count = 1 + std::min(static_cast<int>(sources.size()), kMaxSourceApps);
+        const float gap = 6, w = (p.right - p.left - gap * (count - 1)) / count;
+        const float top = p.bottom - 22;
+        for (int i = 0; i < count; ++i) {
+            const D2D1_RECT_F r = D2D1::RectF(p.left + i * (w + gap), top, p.left + i * (w + gap) + w, top + 22);
+            const bool sel = i == 0 ? chosen.empty() : sources[static_cast<size_t>(i - 1)].app == chosen;
+            const bool h = HitArea(kSourceChip0 + i, r);
+            const float hv = Anim(kSourceChip0 + i + 100, h ? 1.0f : 0.0f, 18.0f);
+            FillRR(dc, r, 11, sel ? Alpha(tint, th.dark ? 0.42f : 0.30f) : (th.dark ? Rgba(255, 255, 255, 0.08f) : Rgba(0, 0, 0, 0.05f)));
+            if (hv > 0.01f) FillRR(dc, r, 11, Alpha(th.hover, hv));
+            std::wstring label = i == 0 ? std::wstring(mc::T(L"Otomatis", L"Auto")) : mediaui::FriendlyApp(sources[static_cast<size_t>(i - 1)].app);
+            float tx = r.left + 8;
+            if (i > 0 && sources[static_cast<size_t>(i - 1)].playing) {
+                FillCircle(dc, r.left + 10, (r.top + r.bottom) / 2, 3.0f, sel ? th.text : tint);
+                tx = r.left + 16;
+            }
+            Text(dc, label, D2D1::RectF(tx, r.top, r.right - 6, r.bottom), 11.0f, sel ? th.text : th.text2, i > 0 && tx > r.left + 8 ? kLeft : kCenter,
+                 sel ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL);
+        }
+    }
+
     // Back, play or pause, next.
-    const float cy = p.bottom - 14, cx = (p.left + p.right) / 2;
+    const float cy = p.bottom - 14 - chipsH, cx = (p.left + p.right) / 2;
     const int ids[3] = {kMpPrev, kMpPlay, kMpNext};
     const float xs[3] = {cx - 58, cx, cx + 58};
     const float press = Spring(kMpPress, 1.0f, 22.0f, 0.5f);

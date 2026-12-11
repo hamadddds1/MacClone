@@ -140,18 +140,25 @@ private:
 class MusicPanel : public Panel {
 public:
     bool Create();
-    void OnMedia() { if (IsOpen()) Repaint(); }
+    void OnMedia();
 
 protected:
     float PanelW() const override { return 300.0f; }
-    float PanelH() override { return 170.0f; }
+    float PanelH() override;
     void OnOpen() override;
     void DrawUI(ID2D1DeviceContext* dc) override;
     void OnClick(int id) override;
     void OnSlide(int id, float t, bool done) override;
     bool ExtraAnimating() override;
 
+public:
+    void ClickForTest(int id) { OnClick(id); }
+    // The chips under the controls that pick which app to control: Automatic, then each app.
+    static constexpr int kSourceChip0 = 20;
+    static constexpr int kMaxSourceApps = 3;
+
 private:
+    float lastH_ = 0;
     mediaui::ArtImage art_;
     mediaui::Bars bars_;
     bool moving_ = false;
