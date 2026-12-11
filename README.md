@@ -1,4 +1,4 @@
-# MacClone 2.4.0
+# MacClone 0.0.0.2
 
 A macOS-inspired desktop shell for Windows 10/11, written in C++ (Direct2D + DirectComposition).
 It replaces the Windows taskbar while it runs and gives it back when it stops.
@@ -7,7 +7,7 @@ It replaces the Windows taskbar while it runs and gives it back when it stops.
 affiliated with Apple. It uses no Apple icons, fonts, wallpapers or sounds: every icon and glyph is
 drawn in code (src/ui.cpp, src/dock.cpp, res/macclone.ico from tools/make_icons.py).
 
-## What's new in 2.4
+## What's new in 0.0.0.2 (was 2.4)
 
 - **MacChat** (Help > MacChat): a Mac-style chat window for an AI of your choice. It shows the
   reply as it happens: thinking, commands with their output, files read, searches, file edits with
@@ -231,8 +231,9 @@ installed that you may use, pick it in that menu.
 - Linux or MSYS2: `./build-mingw.sh` (MinGW-w64). Windows: `build.bat` from an MSYS2 UCRT64 setup.
 - Output: `build/MacClone.exe` and `build/MacCloneSetup.exe` (the same program with MacClone.exe embedded).
 - GitHub Actions (`.github/workflows/build.yml`) builds both on every push and pull request on
-  Ubuntu 24.04 with MinGW-w64 and uploads them as the run's artifact (with SHA-256 sums). Pushing
-  a tag like `v2.4.0` also creates a release with `MacCloneSetup.exe` attached.
+  Ubuntu 24.04 with MinGW-w64 and uploads them as the run's artifact (with SHA-256 sums). When a push
+  to `main` carries a new version (`MACCLONE_VERSION` in `src/common.h`), it also creates the tag
+  `v<version>` and a GitHub release with `MacCloneSetup.exe` attached, by itself.
 
 ## Tests (run in Wine 9 on Linux, software rendering)
 

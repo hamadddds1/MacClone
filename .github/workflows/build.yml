@@ -2,7 +2,7 @@ name: Build
 
 # Builds MacClone.exe and the installer MacCloneSetup.exe with MinGW-w64 on Linux.
 # Every push and pull request uploads both as a workflow artifact.
-# A tag like v2.4.0 (pushed, or made on the Releases page) also puts the installer on a GitHub release.
+# A push to main with a new version in src/common.h publishes release v<version> with the installer by itself.
 
 on:
   push:
@@ -10,62 +10,10 @@ on:
     tags: ["v*"]
   pull_request:
   release:
-    types: [published]
-  workflow_dispatch:
-
-# A release made on GitHub can start this twice (tag push + release); run one at a time.
-concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: false
-
-permissions:
-  contents: read
-
-jobs:
-  build:
-    runs-on: ubuntu-24.04
-    steps:
-      # This repository uses SHA-256 object IDs, which actions/checkout can't fetch yet,
-      # so the code is checked out with plain git.
-      - name: Check out (SHA-256 repository)
-        env:
-          TOKEN: ${{ github.token }}
-        run: |
-          git init -q --object-format=sha256 .
-          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
-          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
-          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth 1 origin "$GITHUB_SHA"
-          git checkout -q --detach FETCH_HEAD
-          git log -1 --format='Checked out %H: %s'
-
-      - name: Install MinGW-w64 (posix threads)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64
-
-      - name: Build
-        env:
-          CXX: x86_64-w64-mingw32-g++-posix
-          WINDRES: x86_64-w64-mingw32-windres
-        run: ./build-mingw.sh
-
-      - name: Check the output
-        run: |
-          ls -l build/MacClone.exe build/MacCloneSetup.exe
-          file build/MacClone.exe build/MacCloneSetup.exe
-          sha256sum build/MacClone.exe build/MacCloneSetup.exe | tee build/SHA256SUMS.txt
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: MacClone-${{ github.sha }}
-          path: |
-            build/MacClone.exe
-            build/MacCloneSetup.exe
-            build/SHA256SUMS.txt
-          if-no-files-found: error
-
-  release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Publishes a release by itself: a push to main whose version (MACCLONE_VERSION in src/common.h)
+    # has no release yet creates the tag v<version> and the release, with the installer attached.
+    # A tag pushed by hand, or a release made on the Releases page, gets the files added too.
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release'
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -75,17 +23,47 @@ jobs:
         with:
           name: MacClone-${{ github.sha }}
           path: out
+      - name: Find the version
+        id: ver
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          if [ "$EVENT" = "release" ]; then
+            TAG="$RELEASE_TAG"
+          elif [ "${REF#refs/tags/}" != "$REF" ]; then
+            TAG="$REF_NAME"
+          else
+            # Read the version from the source at this commit.
+            gh api "repos/$GITHUB_REPOSITORY/contents/src/common.h?ref=$GITHUB_SHA" \
+              -H "Accept: application/vnd.github.raw" > common.h
+            VERSION=$(sed -n 's/^#define MACCLONE_VERSION L"\([0-9.]*\)".*/\1/p' common.h)
+            if [ -z "$VERSION" ]; then echo "No MACCLONE_VERSION found"; exit 1; fi
+            TAG="v$VERSION"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Release tag: $TAG"
       - name: Create the release with the installer
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
         run: |
-          # The release may already exist if it was made on GitHub's Releases page;
-          # then only the files are added (or replaced).
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            if [ "$REF" = "refs/heads/main" ] && [ "$EVENT" = "push" ]; then
+              # Same version as an earlier release: nothing new to publish.
+              echo "Release $TAG already exists; bump MACCLONE_VERSION to publish a new one."
+              exit 0
+            fi
             gh release upload "$TAG" out/MacCloneSetup.exe out/MacClone.exe out/SHA256SUMS.txt \
               --repo "$GITHUB_REPOSITORY" --clobber
           else
+            # --target makes GitHub create the tag on this commit.
             gh release create "$TAG" out/MacCloneSetup.exe out/MacClone.exe out/SHA256SUMS.txt \
-              --repo "$GITHUB_REPOSITORY" --title "MacClone $TAG" --generate-notes
+              --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "MacClone $TAG" --generate-notes
           fi

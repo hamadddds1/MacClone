@@ -29,8 +29,8 @@
 
 using Microsoft::WRL::ComPtr;
 
-#define MACCLONE_VERSION L"2.4.0"
-#define MACCLONE_VERSION_NUM 2, 0, 0, 0
+#define MACCLONE_VERSION L"0.0.0.2"
+#define MACCLONE_VERSION_NUM 0, 0, 0, 2
 
 // Pixels of one icon, 32-bit BGRA with premultiplied alpha, top-down rows.
 struct IconPixels {
