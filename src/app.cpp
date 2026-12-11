@@ -124,6 +124,22 @@ public:
             if (w_[i])
                 SetWindowPos(w_[i], HWND_TOPMOST, pts[i].x, pts[i].y, 2, 2, SWP_NOACTIVATE | (shown_ ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
     }
+    // Another MacClone window covers the corner (the menu bar at the top): it tells us the pointer is there.
+    // corner -1: the pointer moved on the bar away from both top corners.
+    void Poke(int corner) {
+        if (corner < 0) {
+            for (int i = 0; i < 2; ++i)
+                if (w_[i] && GetPropW(w_[i], L"armed")) {
+                    KillTimer(w_[i], 1);
+                    RemovePropW(w_[i], L"armed");
+                    RemovePropW(w_[i], L"fired");
+                }
+            return;
+        }
+        if (corner > 3 || !w_[corner] || !shown_ || GetPropW(w_[corner], L"armed")) return;
+        SetPropW(w_[corner], L"armed", reinterpret_cast<HANDLE>(1));
+        SetTimer(w_[corner], 1, 280, nullptr);
+    }
     void SetShown(bool s) {
         if (s == shown_) return;
         shown_ = s;
@@ -152,6 +168,7 @@ private:
         case WM_MOUSELEAVE:
             KillTimer(h, 1);
             RemovePropW(h, L"armed");
+            RemovePropW(h, L"fired");
             return 0;
         case WM_TIMER: {
             KillTimer(h, 1);
@@ -160,13 +177,31 @@ private:
             GetCursorPos(&p);
             GetWindowRect(h, &r);
             InflateRect(&r, 2, 2);
-            if (PtInRect(&r, p) && corner >= 0) App::Get().RunHotCorner(corner);
+            if (!PtInRect(&r, p) || corner < 0) {
+                // Gone: the next visit can run it again.
+                RemovePropW(h, L"armed");
+                RemovePropW(h, L"fired");
+                return 0;
+            }
+            if (GetPropW(h, L"fired")) {
+                SetTimer(h, 1, 250, nullptr); // ran once this visit: wait for the pointer to leave
+                return 0;
+            }
+            if (!App::Get().HotCornerKeyHeld(corner)) {
+                // This corner wants a key held: keep watching while the pointer stays.
+                SetTimer(h, 1, 120, nullptr);
+                return 0;
+            }
+            SetPropW(h, L"fired", reinterpret_cast<HANDLE>(1)); // once per visit
+            SetTimer(h, 1, 250, nullptr);
+            App::Get().RunHotCorner(corner);
             return 0;
         }
         case WM_MOUSEACTIVATE:
             return MA_NOACTIVATE;
         case WM_DESTROY:
             RemovePropW(h, L"armed");
+            RemovePropW(h, L"fired");
             break;
         }
         return DefWindowProcW(h, m, w, l);
@@ -256,7 +291,7 @@ std::vector<bt::Device> TestDevices() {
 const wchar_t* kSnapStages[] = {L"desktop",        L"controlcenter",  L"calendar",       L"calendar-open",  L"logomenu",       L"appmenu",        L"launcher-search", L"spotlight-settings", L"spotlight-convert", L"launcher-chrome",
                                 L"launcher-grid",  L"settings-modules", L"settings-look", L"settings-dock",  L"settings-notify", L"settings-winanim",
                                 L"settings-system", L"settings-about", L"banner",        L"alert",          L"intro-hello",
-                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"switcher", L"quicklook-image", L"quicklook-text", L"livetext", L"shot-thumb", L"clip", L"focus", L"wallpaper", L"settings-wallpaper", L"stage", L"widgets", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
+                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"switcher", L"quicklook-image", L"quicklook-text", L"livetext", L"shot-thumb", L"clip", L"focus", L"wallpaper", L"settings-wallpaper", L"settings-corners", L"stage", L"widgets", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
 
 const wchar_t* kPhaseNames[6] = {L"Dock: pointer sweeps (magnify)", L"Control Center + calendar open/close",
                                  L"Launcher grid: page slides",     L"Settings: page and module changes",
@@ -1722,6 +1757,34 @@ void App::SelfTestStep() {
             t.Check(folder && paint, L"Dynamic wallpaper: a folder's pictures in name order; a painted sky saves and loads back");
         }
 
+        // 34. Hot corners: the new actions run (Do Not Disturb on and off, clipboard history), and a
+        //     corner that wants a key held runs only with that key.
+        {
+            const bool keys = HotCornerKeysOk(0, false, false, false) && HotCornerKeysOk(1, true, false, false) &&
+                              !HotCornerKeysOk(1, false, true, true) && HotCornerKeysOk(2, false, true, false) &&
+                              !HotCornerKeysOk(3, true, true, false) && HotCornerKeysOk(3, false, false, true);
+            const int keep = cfg_.hotCorner[0];
+            const bool g = game_, f = fullscreen_;
+            game_ = fullscreen_ = false;
+            cfg_.hotCorner[0] = 10;
+            RunHotCorner(0);
+            const bool dndOn = FocusMode() == focus::kDnd && FocusUntil() == 0;
+            RunHotCorner(0);
+            const bool dndOff = FocusMode() == focus::kOff;
+            if (banner_) banner_->Show(false);
+            bool clipOk = true;
+            if (clip_) {
+                cfg_.hotCorner[0] = 9;
+                RunHotCorner(0);
+                clipOk = clip_->Visible();
+                RunHotCorner(0);
+                clipOk = clipOk && (!clip_->Visible() || clip_->Closing());
+            }
+            cfg_.hotCorner[0] = keep;
+            game_ = g, fullscreen_ = f;
+            t.Check(keys && dndOn && dndOff && clipOk, L"Hot corners: Do Not Disturb and clipboard history from a corner; a corner's key is needed");
+        }
+
         // 28. Window tiling: halves, quarters and fill leave an even margin; Center keeps the size;
         //     a window tiled and then sent back gets its own size again.
         {
@@ -2604,6 +2667,7 @@ void App::ReindexApps() {
 
 void App::RunHotCorner(int corner) {
     if (corner < 0 || corner > 3 || game_ || fullscreen_) return;
+    if (!g_test.on) mc::Log(L"Hot corner %d: action %d", corner, cfg_.hotCorner[corner]);
     switch (cfg_.hotCorner[corner]) {
     case 1: ToggleLauncher(true); break;
     case 2: ToggleControlCenter(); break;
@@ -2623,7 +2687,44 @@ void App::RunHotCorner(int corner) {
     case 5: ToggleCalendar(); break;
     case 6: ToggleMission(); break;
     case 7: DefWindowProcW(hwnd_, WM_SYSCOMMAND, SC_MONITORPOWER, 2); break; // screen off
+    case 8: ToggleLauncher(false); break;
+    case 9: ToggleClip(); break;
+    case 10: SetFocusMode(cfg_.focusMode ? focus::kOff : focus::kDnd, focus::kForever); break;
+    case 11: { // Windows' screenshot tool (Win+Shift+S)
+        INPUT in[6] = {};
+        for (auto& i : in) i.type = INPUT_KEYBOARD;
+        const WORD keys[3] = {VK_LWIN, VK_SHIFT, 'S'};
+        for (int k = 0; k < 3; ++k) {
+            in[k].ki.wVk = keys[k];
+            in[5 - k].ki.wVk = keys[k];
+            in[5 - k].ki.dwFlags = KEYEVENTF_KEYUP;
+        }
+        SendInput(6, in, sizeof(INPUT));
+        break;
+    }
+    case 12: StartLiveText(); break;
+    case 13: SetStageManager(!cfg_.stageManager); break;
+    case 14: DefWindowProcW(hwnd_, WM_SYSCOMMAND, SC_SCREENSAVE, 0); break;
     default: break;
+    }
+}
+
+void App::PokeHotCorner(int corner) {
+    if (g_corners) g_corners->Poke(corner);
+}
+
+bool App::HotCornerKeyHeld(int corner) const {
+    if (corner < 0 || corner > 3) return false;
+    auto down = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; };
+    return HotCornerKeysOk(cfg_.hotCornerMod[corner], down(VK_CONTROL), down(VK_MENU), down(VK_SHIFT));
+}
+
+bool App::HotCornerKeysOk(int need, bool ctrl, bool alt, bool shift) {
+    switch (need) {
+    case 1: return ctrl;
+    case 2: return alt;
+    case 3: return shift;
+    default: return true;
     }
 }
 
@@ -3749,6 +3850,12 @@ void App::SnapshotStep() {
     if (st == L"launcher-grid" && launcher_) launcher_->Open(true);
     if (st == L"settings-modules" || st == L"light-settings") OpenSettings(SettingsWindow::kModules);
     if (st == L"settings-look") OpenSettings(SettingsWindow::kLook);
+    if (st == L"settings-corners") {
+        cfg_.modHotCorners = true;
+        cfg_.hotCorner[1] = 8, cfg_.hotCornerMod[1] = 0;
+        cfg_.hotCorner[2] = 9, cfg_.hotCornerMod[2] = 1;
+        OpenSettings(SettingsWindow::kCornersPage);
+    }
     if (st == L"settings-wallpaper") {
         cfg_.dynWall = 1;
         OpenSettings(SettingsWindow::kLook);

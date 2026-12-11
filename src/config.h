@@ -2,6 +2,11 @@
 #pragma once
 #include "common.h"
 
+// Hot corner actions (Config::hotCorner): 0 nothing, 1 Apps grid, 2 Control Center, 3 desktop,
+// 4 lock, 5 notifications, 6 Mission Control, 7 screen off, 8 Spotlight, 9 clipboard history,
+// 10 Do Not Disturb on/off, 11 screenshot, 12 Live Text, 13 Stage Manager on/off, 14 screen saver.
+constexpr int kHotCornerActions = 15;
+
 struct Config {
     // General
     bool indonesian = false;
@@ -27,6 +32,7 @@ struct Config {
     bool modHotCorners = false;
     bool modPerfOverlay = false;    // FPS / frame time / CPU / RAM in a corner
     int hotCorner[4] = {1, 2, 3, 4}; // top-left, top-right, bottom-left, bottom-right; see HotCornerAction
+    int hotCornerMod[4] = {0, 0, 0, 0}; // a key to hold for that corner: 0 none, 1 Ctrl, 2 Alt, 3 Shift
     // Glass
     int glass = 0;               // 0 live blur of what is behind, 1 wallpaper blur, 2 solid
     // Live glass keeps MacClone out of screen captures (or it would blur itself). Screenshot keys

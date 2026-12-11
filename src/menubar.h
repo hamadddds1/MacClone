@@ -35,6 +35,7 @@ protected:
     void DrawUI(ID2D1DeviceContext* dc) override;
     void OnClick(int id) override;
     void OnHover(int id) override;
+    void OnMouseMove() override;
     void OnRightClick(int id) override;
     void TickUI(double now, float dt) override;
     bool ExtraAnimating() override;

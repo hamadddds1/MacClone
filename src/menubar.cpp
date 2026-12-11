@@ -907,3 +907,14 @@ void MenuBar::OpenBatteryMenu() {
     menu.Open(std::move(m), MenuAnchor(kBarBattery, -1), false, 220);
     SetOpen(kBarBattery);
 }
+
+void MenuBar::OnMouseMove() {
+    // The bar covers the two top hot corners: pass the pointer on when it reaches one.
+    POINT p;
+    GetCursorPos(&p);
+    const RECT m = App::Get().MonitorRect();
+    const bool top = p.y <= m.top + 1;
+    if (top && p.x <= m.left + 1) App::Get().PokeHotCorner(0);
+    else if (top && p.x >= m.right - 2) App::Get().PokeHotCorner(1);
+    else App::Get().PokeHotCorner(-1);
+}

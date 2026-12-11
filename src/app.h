@@ -89,6 +89,10 @@ public:
     // The shell's app bars heard that a full-screen app opened or closed.
     void OnFullscreenNotice() { CheckFullscreen(); }
     void RunHotCorner(int corner);
+    void PokeHotCorner(int corner); // the pointer is in a corner that another MacClone window covers
+    // The key a corner wants held (Settings > Hot Corners) is down, or it wants none.
+    bool HotCornerKeyHeld(int corner) const;
+    static bool HotCornerKeysOk(int need, bool ctrl, bool alt, bool shift);
     void ToggleMission();
     // Stage Manager on or off, saved.
     void SetStageManager(bool on);

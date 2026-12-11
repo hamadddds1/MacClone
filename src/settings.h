@@ -32,6 +32,7 @@ private:
     void Changed() { changed_ = true; }
     void OpenFontMenu();
     void PickWallFolder();
+    void OpenCornerMenu(int corner);
 
     void DrawSidebar(ID2D1DeviceContext* dc);
     void DrawPage(ID2D1DeviceContext* dc);

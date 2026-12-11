@@ -193,6 +193,13 @@ const wchar_t* CornerAction(int a) {
     case 5: return mc::T(L"Notifikasi", L"Notifications");
     case 6: return L"Mission Control";
     case 7: return mc::T(L"Layar Mati", L"Screen Off");
+    case 8: return L"Spotlight";
+    case 9: return mc::T(L"Riwayat Clipboard", L"Clipboard History");
+    case 10: return mc::T(L"Jangan Ganggu", L"Do Not Disturb");
+    case 11: return mc::T(L"Screenshot", L"Screenshot");
+    case 12: return L"Live Text";
+    case 13: return L"Stage Manager";
+    case 14: return mc::T(L"Screensaver", L"Screen Saver");
     }
     return L"";
 }
@@ -1172,19 +1179,42 @@ void SettingsWindow::PageCorners(ID2D1DeviceContext* dc) {
               {mc::T(L"Mati", L"Off"), L"Ctrl+Alt+\u2191", L"F3", L"Ctrl+\u2191"}, c.missionHotkey);
     const wchar_t* names[4] = {mc::T(L"Kiri atas", L"Top left"), mc::T(L"Kanan atas", L"Top right"), mc::T(L"Kiri bawah", L"Bottom left"),
                                mc::T(L"Kanan bawah", L"Bottom right")};
-    std::vector<std::wstring> acts;
-    for (int a = 0; a < 8; ++a) acts.push_back(CornerAction(a));
     for (int i = 0; i < 4; ++i) {
         Heading(dc, names[i]);
-        // Two rows of four so the choices fit.
-        std::vector<std::wstring> a1(acts.begin(), acts.begin() + 4), a2(acts.begin() + 4, acts.end());
-        int v1 = c.hotCorner[i] < 4 ? c.hotCorner[i] : -1, v2 = c.hotCorner[i] >= 4 ? c.hotCorner[i] - 4 : -1;
-        const int o1 = v1, o2 = v2;
-        ChoiceRow(dc, kIdW + 10 + i * 20, L"", a1, v1);
-        ChoiceRow(dc, kIdW + 20 + i * 20, L"", a2, v2);
-        if (v1 != o1 && v1 >= 0) c.hotCorner[i] = v1;
-        else if (v2 != o2 && v2 >= 0) c.hotCorner[i] = v2 + 4;
+        if (ButtonRow(dc, kIdW + 10 + i * 20, mc::T(L"Aksi", L"Action"), CornerAction(c.hotCorner[i]))) OpenCornerMenu(i);
+        ChoiceRow(dc, kIdW + 11 + i * 20, mc::T(L"Hanya sambil menahan", L"Only while holding"),
+                  {mc::T(L"Tanpa", L"None"), L"Ctrl", L"Alt", L"Shift"}, c.hotCornerMod[i]);
     }
+    Note(dc, mc::T(L"Dengan tombol, pojok hanya berjalan selama tombol itu ditahan, jadi mouse yang lewat tidak membukanya. "
+                   L"Hot Corners diam saat game layar penuh.",
+                   L"With a key, the corner only runs while that key is held, so a pointer passing by won't set it off. "
+                   L"Hot Corners rest during full-screen games."));
+}
+
+void SettingsWindow::OpenCornerMenu(int corner) {
+    Config& c = App::Get().Cfg();
+    auto item = [this, corner, &c](int a) {
+        MenuItem m = MenuItem::Act(CornerAction(a), [this, corner, a] {
+            App::Get().Cfg().hotCorner[corner] = a;
+            Changed();
+            Repaint();
+        });
+        m.checked = c.hotCorner[corner] == a;
+        return m;
+    };
+    // Grouped: opening things, capturing, quiet, the screen.
+    const int groups[][7] = {{0, -1}, {1, 8, 2, 5, 6, 3, 13}, {9, 11, 12, -1}, {10, -1}, {4, 14, 7, -1}};
+    std::vector<MenuItem> items;
+    for (const auto& g : groups) {
+        if (!items.empty()) items.push_back(MenuItem::Sep());
+        for (int a : g) {
+            if (a < 0) break;
+            items.push_back(item(a));
+        }
+    }
+    POINT at;
+    GetCursorPos(&at);
+    App::Get().Menu().Open(std::move(items), at, false, 200);
 }
 
 void SettingsWindow::PageWinAnim(ID2D1DeviceContext* dc) {

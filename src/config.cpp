@@ -156,7 +156,11 @@ void Config::Load() {
     {
         const wchar_t* keys[4] = {L"TopLeft", L"TopRight", L"BottomLeft", L"BottomRight"};
         const int defs[4] = {1, 2, 3, 4};
-        for (int i = 0; i < 4; ++i) hotCorner[i] = Clampi(ReadInt(path, L"HotCorners", keys[i], defs[i]), 0, 7);
+        const wchar_t* mods[4] = {L"TopLeftKey", L"TopRightKey", L"BottomLeftKey", L"BottomRightKey"};
+        for (int i = 0; i < 4; ++i) {
+            hotCorner[i] = Clampi(ReadInt(path, L"HotCorners", keys[i], defs[i]), 0, kHotCornerActions - 1);
+            hotCornerMod[i] = Clampi(ReadInt(path, L"HotCorners", mods[i], 0), 0, 3);
+        }
     }
     glass = Clampi(ReadInt(path, L"Glass", L"Mode", 0), 0, 2);
     showInRecordings = ReadBool(path, L"Glass", L"ShowInRecordings", false);
@@ -308,7 +312,11 @@ bool Config::Save() const {
     WriteStr(ini, L"Update", L"Feed", updateFeed);
     {
         const wchar_t* keys[4] = {L"TopLeft", L"TopRight", L"BottomLeft", L"BottomRight"};
-        for (int i = 0; i < 4; ++i) WriteInt(ini, L"HotCorners", keys[i], hotCorner[i]);
+        const wchar_t* mods[4] = {L"TopLeftKey", L"TopRightKey", L"BottomLeftKey", L"BottomRightKey"};
+        for (int i = 0; i < 4; ++i) {
+            WriteInt(ini, L"HotCorners", keys[i], hotCorner[i]);
+            WriteInt(ini, L"HotCorners", mods[i], hotCornerMod[i]);
+        }
     }
     WriteInt(ini, L"Glass", L"Mode", glass);
     WriteBool(ini, L"Glass", L"ShowInRecordings", showInRecordings);
