@@ -1,4 +1,5 @@
 #include "panels.h"
+#include "focus.h"
 
 #include "menubar.h"
 
@@ -90,6 +91,11 @@ enum : int {
     kCcAirplane = 24,
     kCcSoundSettings = 25,
     kCcStage = 26,
+    kCcFocusMore = 27,
+    kCcSleepSched = 28,
+    kCcFocusOff = 29,
+    kCcFocus0 = 400,  // + mode
+    kCcSpan0 = 420,   // + span
     kCcOut0 = 300,
     kCcNet0 = 100,
     kCcBt0 = 200,
@@ -138,6 +144,78 @@ void ControlCenter::OnBluetooth() {
     else Repaint();
 }
 
+void ControlCenter::OpenFocus(POINT anchor) {
+    OpenAt(anchor);
+    page_ = kFocus;
+    Resize();
+}
+
+void ControlCenter::DrawFocusPage(ID2D1DeviceContext* dc, const D2D1_RECT_F& p) {
+    const auto& th = Th();
+    App& app = App::Get();
+    const int fm = app.FocusMode();
+    const time_t now = time(nullptr);
+    float y = p.top;
+    PageHeader(dc, p, L"Focus");
+    y += 34 + 8;
+    dc->FillRectangle(D2D1::RectF(p.left, y - 5, p.right, y - 4.5f), Gfx::Get().Brush(th.separator));
+    // The four Focuses; the one that's on is filled, with when it ends.
+    for (int m = focus::kDnd; m <= focus::kSleep; ++m) {
+        const D2D1_RECT_F r = D2D1::RectF(p.left, y, p.right, y + 36);
+        Row(dc, kCcFocus0 + m, r, 8);
+        const float cx = r.left + 18, cy = (r.top + r.bottom) / 2;
+        const float on = mc::Clamp(Spring(kCcFocus0 + 5000 + m, fm == m ? 1.0f : 0.0f, 20.0f), 0, 1);
+        const D2D1_COLOR_F off = th.dark ? Rgba(255, 255, 255, 0.14f) : Rgba(0, 0, 0, 0.08f);
+        D2D1_COLOR_F fill = off;
+        fill.r = mc::Lerp(off.r, th.accent.r, on);
+        fill.g = mc::Lerp(off.g, th.accent.g, on);
+        fill.b = mc::Lerp(off.b, th.accent.b, on);
+        fill.a = mc::Lerp(off.a, 1.0f, on);
+        FillCircle(dc, cx, cy, 13, fill);
+        focus::Glyph(dc, D2D1::RectF(cx - 7, cy - 7, cx + 7, cy + 7), on > 0.5f ? th.onAccent : th.text, m);
+        Text(dc, focus::Name(m), D2D1::RectF(r.left + 40, r.top, r.right - 110, r.bottom), 12.5f, th.text, ui::kLeft,
+             fm == m ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL);
+        if (fm == m) Text(dc, focus::UntilText(app.FocusUntil(), now), D2D1::RectF(r.right - 140, r.top, r.right - 10, r.bottom), 11.0f, th.text2, ui::kRight);
+        y += 38;
+    }
+    y += 8;
+    // How long: three chips, for the Focus that's on (or Do Not Disturb when none is).
+    {
+        const bool evening = focus::EveningLeft(now);
+        const std::wstring labels[3] = {mc::T(L"1 jam", L"1 hour"),
+                                        evening ? mc::T(L"Sampai sore", L"Until evening") : mc::T(L"Sampai besok", L"Until morning"),
+                                        mc::T(L"Sampai dimatikan", L"Until off")};
+        const int spans[3] = {focus::kHour, evening ? focus::kEvening : focus::kMorning, focus::kForever};
+        const float gap = 6, w = (p.right - p.left - 2 * gap) / 3;
+        for (int i = 0; i < 3; ++i) {
+            const D2D1_RECT_F c = D2D1::RectF(p.left + i * (w + gap), y, p.left + i * (w + gap) + w, y + 30);
+            const int id = kCcSpan0 + spans[i];
+            HitArea(id, c);
+            const bool hot = Hover(id);
+            FillRR(dc, c, 9, th.dark ? Rgba(255, 255, 255, hot ? 0.16f : 0.09f) : Rgba(255, 255, 255, hot ? 0.7f : 0.45f));
+            Text(dc, labels[i], Inset(c, 4, 0), 11.5f, th.text, ui::kCenter);
+        }
+        y += 36;
+    }
+    if (fm != focus::kOff) {
+        y += 8;
+        const D2D1_RECT_F r = D2D1::RectF(p.left, y, p.right, y + 30);
+        Row(dc, kCcFocusOff, r, 8);
+        Text(dc, mc::T(L"Matikan Focus", L"Turn Off Focus"), Inset(r, 10, 0), 12.5f, th.text);
+        y += 30;
+    }
+    y += 10;
+    // Sleep at night, by itself.
+    {
+        const Config& c = app.Cfg();
+        wchar_t times[48];
+        swprintf(times, 48, L"%02d:%02d–%02d:%02d", c.sleepFrom / 60, c.sleepFrom % 60, c.sleepTo / 60, c.sleepTo % 60);
+        Text(dc, mc::T(L"Tidur otomatis ", L"Sleep every night ") + std::wstring(times), D2D1::RectF(p.left + 10, y, p.right - 56, y + 30), 12.0f,
+             th.text);
+        Toggle(dc, kCcSleepSched, D2D1::RectF(p.right - 42, y + 6, p.right - 4, y + 24), c.sleepSchedule);
+    }
+}
+
 void ControlCenter::OpenPageForTest(int page) {
     page_ = page;
     bt_ = bt::Devices();
@@ -159,6 +237,10 @@ float ControlCenter::PanelH() {
     if (page_ == kWifi) {
         const size_t n = std::min<size_t>(nets_.size(), 9);
         return 12 + 34 + 8 + (n ? n * 32.0f : 40.0f) + 8 + 36 + 8;
+    }
+    if (page_ == kFocus) {
+        const bool on = App::Get().FocusMode() != focus::kOff;
+        return 12 + 34 + 8 + 4 * 38.0f + 8 + 36 + (on ? 8 + 30 : 0) + 10 + 30 + 8;
     }
     if (page_ == kSound) {
         const size_t n = std::min<size_t>(outs_.size(), 8);
@@ -199,6 +281,7 @@ void ControlCenter::DrawUI(ID2D1DeviceContext* dc) {
     if (page_ == kWifi) DrawWifiPage(dc, p);
     else if (page_ == kBt) DrawBtPage(dc, p);
     else if (page_ == kSound) DrawSoundPage(dc, p);
+    else if (page_ == kFocus) DrawFocusPage(dc, p);
     else DrawMain(dc, p);
 }
 
@@ -264,13 +347,25 @@ void ControlCenter::DrawMain(ID2D1DeviceContext* dc, const D2D1_RECT_F& p) {
         const D2D1_RECT_F b = D2D1::RectF(x0, y + 73, p.right, y + 136);
         Tile(dc, a);
         Tile(dc, b);
-        HitArea(kCcDnd, a);
+        // Focus: the circle turns it on or off, the rest of the tile opens the choices.
+        HitArea(kCcFocusMore, a);
         HitArea(kCcDark, b);
-        Circle(dc, kCcDnd, a.left + 24, (a.top + a.bottom) / 2, 30, dnd_, GMoon);
-        Text(dc, mc::T(L"Jangan Ganggu", L"Do Not Disturb"), D2D1::RectF(a.left + 46, a.top + 14, a.right - 6, a.top + 31), 12.5f,
+        const int fm = App::Get().FocusMode();
+        const bool fon = fm != focus::kOff || dnd_;
+        {
+            const float cx = a.left + 24, cy = (a.top + a.bottom) / 2;
+            Circle(dc, kCcDnd, cx, cy, 30, fon, GMoon);
+            if (fm != focus::kOff && fm != focus::kDnd) {
+                // Draw the Focus's own symbol over the moon's place.
+                const D2D1_COLOR_F gc = th.onAccent;
+                FillCircle(dc, cx, cy, 15 - (Pressed(kCcDnd) ? 1.0f : 0.0f), th.accent);
+                focus::Glyph(dc, D2D1::RectF(cx - 8, cy - 8, cx + 8, cy + 8), gc, fm);
+            }
+        }
+        Text(dc, fm != focus::kOff ? focus::Name(fm) : L"Focus", D2D1::RectF(a.left + 46, a.top + 14, a.right - 6, a.top + 31), 12.5f,
              th.text, ui::kLeft, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-        Text(dc, dnd_ ? mc::T(L"Nyala", L"On") : mc::T(L"Mati", L"Off"), D2D1::RectF(a.left + 46, a.top + 31, a.right - 6, a.top + 47),
-             11.0f, th.text2);
+        Text(dc, fm != focus::kOff ? focus::UntilText(App::Get().FocusUntil(), time(nullptr)) : (dnd_ ? mc::T(L"Nyala", L"On") : mc::T(L"Mati", L"Off")),
+             D2D1::RectF(a.left + 46, a.top + 31, a.right - 6, a.top + 47), 11.0f, th.text2);
         Circle(dc, kCcDark, b.left + 24, (b.top + b.bottom) / 2, 30, dark_, dark_ ? GMoon : GSun);
         Text(dc, mc::T(L"Mode Gelap", L"Dark Mode"), D2D1::RectF(b.left + 46, b.top + 14, b.right - 6, b.top + 31), 12.5f, th.text,
              ui::kLeft, DWRITE_FONT_WEIGHT_SEMI_BOLD);
@@ -628,8 +723,29 @@ void ControlCenter::OnClick(int id) {
         sys::OpenSettingsPage(L"ms-settings:network");
         return;
     case kCcDnd:
-        dnd_ = !dnd_;
-        sys::SetDoNotDisturb(dnd_);
+        // Off when anything is on; otherwise Do Not Disturb until turned off.
+        if (App::Get().FocusMode() != focus::kOff) {
+            App::Get().SetFocusMode(focus::kOff, focus::kForever);
+        } else if (dnd_) {
+            sys::SetDoNotDisturb(false); // Windows' own, turned on elsewhere
+        } else {
+            App::Get().SetFocusMode(focus::kDnd, focus::kForever);
+        }
+        dnd_ = sys::DoNotDisturb();
+        Repaint();
+        return;
+    case kCcFocusMore:
+        page_ = kFocus;
+        Resize();
+        return;
+    case kCcFocusOff:
+        App::Get().SetFocusMode(focus::kOff, focus::kForever);
+        dnd_ = sys::DoNotDisturb();
+        Resize();
+        return;
+    case kCcSleepSched:
+        App::Get().SetSleepSchedule(!App::Get().Cfg().sleepSchedule);
+        Repaint();
         return;
     case kCcDark:
         dark_ = !dark_;
@@ -693,6 +809,26 @@ void ControlCenter::OnClick(int id) {
         Close();
         App::Get().OpenSettings();
         return;
+    case kCcFocus0 + focus::kDnd:
+    case kCcFocus0 + focus::kWork:
+    case kCcFocus0 + focus::kPersonal:
+    case kCcFocus0 + focus::kSleep:
+        // A tap on the one that's on turns it off; another one comes on until turned off.
+        if (App::Get().FocusMode() == id - kCcFocus0) App::Get().SetFocusMode(focus::kOff, focus::kForever);
+        else App::Get().SetFocusMode(id - kCcFocus0, focus::kForever);
+        dnd_ = sys::DoNotDisturb();
+        Resize();
+        return;
+    case kCcSpan0 + focus::kHour:
+    case kCcSpan0 + focus::kEvening:
+    case kCcSpan0 + focus::kMorning:
+    case kCcSpan0 + focus::kForever: {
+        const int fm = App::Get().FocusMode();
+        App::Get().SetFocusMode(fm != focus::kOff ? fm : focus::kDnd, id - kCcSpan0);
+        dnd_ = sys::DoNotDisturb();
+        Resize();
+        return;
+    }
     case kCcStage:
         App::Get().SetStageManager(!App::Get().StageManagerOn());
         Repaint();

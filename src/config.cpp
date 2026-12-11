@@ -217,6 +217,13 @@ void Config::Load() {
     liveText = ReadBool(path, L"LiveText", L"On", true);
     shotThumb = ReadBool(path, L"Screenshots", L"Thumbnail", true);
     clipHistory = ReadBool(path, L"Clipboard", L"History", true);
+    focusMode = Clampi(ReadInt(path, L"Focus", L"Mode", 0), 0, 4);
+    focusUntil = std::max(0, ReadInt(path, L"Focus", L"Until", 0));
+    focusAuto = ReadBool(path, L"Focus", L"Auto", false);
+    focusPrevDnd = ReadBool(path, L"Focus", L"PrevDnd", false);
+    sleepSchedule = ReadBool(path, L"Focus", L"SleepSchedule", false);
+    sleepFrom = Clampi(ReadInt(path, L"Focus", L"SleepFrom", 23 * 60), 0, 1439);
+    sleepTo = Clampi(ReadInt(path, L"Focus", L"SleepTo", 7 * 60), 0, 1439);
     widgets = ReadBool(path, L"Widgets", L"On", true);
     widgetsLeft = ReadBool(path, L"Widgets", L"Left", false);
     widgetClock = ReadBool(path, L"Widgets", L"Clock", true);
@@ -355,6 +362,13 @@ bool Config::Save() const {
     WriteBool(ini, L"LiveText", L"On", liveText);
     WriteBool(ini, L"Screenshots", L"Thumbnail", shotThumb);
     WriteBool(ini, L"Clipboard", L"History", clipHistory);
+    WriteInt(ini, L"Focus", L"Mode", focusMode);
+    WriteInt(ini, L"Focus", L"Until", focusUntil);
+    WriteBool(ini, L"Focus", L"Auto", focusAuto);
+    WriteBool(ini, L"Focus", L"PrevDnd", focusPrevDnd);
+    WriteBool(ini, L"Focus", L"SleepSchedule", sleepSchedule);
+    WriteInt(ini, L"Focus", L"SleepFrom", sleepFrom);
+    WriteInt(ini, L"Focus", L"SleepTo", sleepTo);
     WriteBool(ini, L"Widgets", L"On", widgets);
     WriteBool(ini, L"Widgets", L"Left", widgetsLeft);
     WriteBool(ini, L"Widgets", L"Clock", widgetClock);

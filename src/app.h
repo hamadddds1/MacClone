@@ -121,6 +121,15 @@ public:
     // Clipboard history (Win+Alt+V); null when turned off.
     ClipPanel* Clip() { return clip_.get(); }
     void ToggleClip();
+    // Focus (focus.h): turns one on for a span (focus::Span), or off with focus::kOff.
+    void SetFocusMode(int mode, int span, bool automatic = false);
+    int FocusMode() const { return cfg_.focusMode; }
+    time_t FocusUntil() const { return static_cast<time_t>(cfg_.focusUntil); }
+    void SetSleepSchedule(bool on);
+    void OpenFocusPanel(); // Control Center, on its Focus page
+    // Banners stay quiet (a Focus is on, or Windows' own Do Not Disturb).
+    bool Quiet() const;
+    int HeldNoticesForTest() const { return heldNotices_; }
     // The music popup, under the menu bar's music icon (or under Control Center).
     void ToggleMusic(bool fromControlCenter);
     bool MusicOpen() const;
@@ -209,6 +218,8 @@ private:
     void OnShotReady(shot::Ready* r);
     void OnClipboardChanged();
     void SavePendingShot();
+    void CheckFocus(); // a Focus's time is up, or the Sleep schedule starts or ends
+    int heldNotices_ = 0; // notices that came in quietly during this Focus
     double shotKeyAt_ = -1000;
     IconPixels shotPending_;
     bool clipListen_ = false;

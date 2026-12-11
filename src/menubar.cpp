@@ -1,4 +1,5 @@
 #include "menubar.h"
+#include "focus.h"
 #include "tile.h"
 
 #include "media.h"
@@ -330,6 +331,12 @@ void MenuBar::DrawUI(ID2D1DeviceContext* dc) {
         const D2D1_RECT_F r = slot(kBarSearch, 28);
         GSearch(dc, D2D1::RectF(r.left + 6, 5, r.left + 22, 21), fg);
     }
+    // The Focus that's on, with a pop when it changes.
+    if (const int fm = App::Get().FocusMode()) {
+        const D2D1_RECT_F r = slot(kBarFocus, 28);
+        const float k = Pop(80040, fm);
+        focus::Glyph(dc, Scaled(D2D1::RectF(r.left + 6, 5, r.left + 22, 21), k), fg, fm);
+    }
     // The status icons move like the Mac's: levels glide to their new value, and a change of state
     // (muted, headphones, charging, Wi-Fi joined or lost) makes the icon pop.
     if (c.showVolume && st.hasAudio) {
@@ -452,6 +459,9 @@ void MenuBar::OnClick(int id) {
         return;
     case kBarMusic:
         App::Get().ToggleMusic(false);
+        return;
+    case kBarFocus:
+        App::Get().OpenFocusPanel();
         return;
     case kBarTray: {
         const Config& c = App::Get().Cfg();

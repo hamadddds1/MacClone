@@ -63,12 +63,18 @@ private:
     void DrawWifiPage(ID2D1DeviceContext* dc, const D2D1_RECT_F& p);
     void DrawBtPage(ID2D1DeviceContext* dc, const D2D1_RECT_F& p);
     void DrawSoundPage(ID2D1DeviceContext* dc, const D2D1_RECT_F& p);
+    void DrawFocusPage(ID2D1DeviceContext* dc, const D2D1_RECT_F& p);
     void PageHeader(ID2D1DeviceContext* dc, const D2D1_RECT_F& p, const wchar_t* title);
     void Tile(ID2D1DeviceContext* dc, const D2D1_RECT_F& r);
     void Circle(ID2D1DeviceContext* dc, int id, float cx, float cy, float d, bool on,
                 void (*glyph)(ID2D1DeviceContext*, const D2D1_RECT_F&, D2D1_COLOR_F), bool enabled = true);
 
-    enum Page { kMain, kWifi, kBt, kSound };
+public:
+    enum Page { kMain, kWifi, kBt, kSound, kFocus };
+    // Opens straight on the Focus page (the menu bar's Focus symbol).
+    void OpenFocus(POINT anchor);
+
+private:
     int page_ = kMain;
     std::vector<bt::Device> bt_;
     bool scanning_ = false;

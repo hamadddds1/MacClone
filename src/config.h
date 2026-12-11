@@ -80,7 +80,15 @@ struct Config {
     bool quickLook = true;       // Space in File Explorer previews the selected file
     bool stageManager = false;
     bool tileKeys = true;        // Ctrl+Alt+Left/Right/Enter/Down tile the window in front
-    bool clipHistory = true;     // Win+Alt+V: everything copied lately, kept in memory only
+    bool clipHistory = true;
+    // Focus (focus.h): the one that's on (0 off), when it ends (unix time, 0 = until turned off),
+    // whether it came on by the Sleep schedule, and whether Windows' own Do Not Disturb was on before.
+    int focusMode = 0;
+    int focusUntil = 0;
+    bool focusAuto = false;
+    bool focusPrevDnd = false;
+    bool sleepSchedule = false;  // Sleep Focus at night by itself
+    int sleepFrom = 23 * 60, sleepTo = 7 * 60; // minutes after midnight     // Win+Alt+V: everything copied lately, kept in memory only
     bool shotThumb = true;       // a small picture of each new screenshot slides into the corner
     bool liveText = true;        // Win+Shift+T: drag over the screen to copy the text in it
     bool widgets = true;         // clock, calendar, batteries and music on the desktop

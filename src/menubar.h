@@ -103,5 +103,6 @@ enum : int {
     kBarBattery = 105,
     kBarTray = 106,
     kBarMusic = 107,
+    kBarFocus = 108,
     kBarTrayIcon0 = 2000, // + index into the tray icon list
 };

@@ -32,6 +32,7 @@
 #include "picker.h"
 #include "shot.h"
 #include "clip.h"
+#include "focus.h"
 
 #include <dbt.h>
 #include <psapi.h>
@@ -62,6 +63,7 @@ const UINT_PTR kTimerUpdate = 10, kTimerUpdateShow = 11;
 // Memory trim: once start-up settles, and a moment after windows give their buffers back.
 const UINT_PTR kTimerTrim = 12;
 const UINT_PTR kTimerShotSave = 13; // no shot file came: save the clipboard picture
+const UINT_PTR kTimerFocus = 14; // next Focus change (end time or Sleep schedule)
 const double kShotKeyWindow = 25.0; // seconds after a screenshot key in which a new clipboard picture counts
 const UINT kTrimAfterStartMs = 45000, kReleaseSoonAfterLockMs = 20000; // panels let go 15 s after closing
 const UINT kUpdateFirstMs = 30000, kUpdateEveryMs = 6 * 3600 * 1000;
@@ -252,7 +254,7 @@ std::vector<bt::Device> TestDevices() {
 const wchar_t* kSnapStages[] = {L"desktop",        L"controlcenter",  L"calendar",       L"calendar-open",  L"logomenu",       L"appmenu",        L"launcher-search", L"spotlight-settings", L"spotlight-convert", L"launcher-chrome",
                                 L"launcher-grid",  L"settings-modules", L"settings-look", L"settings-dock",  L"settings-notify", L"settings-winanim",
                                 L"settings-system", L"settings-about", L"banner",        L"alert",          L"intro-hello",
-                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"switcher", L"quicklook-image", L"quicklook-text", L"livetext", L"shot-thumb", L"clip", L"stage", L"widgets", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
+                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"switcher", L"quicklook-image", L"quicklook-text", L"livetext", L"shot-thumb", L"clip", L"focus", L"stage", L"widgets", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
 
 const wchar_t* kPhaseNames[6] = {L"Dock: pointer sweeps (magnify)", L"Control Center + calendar open/close",
                                  L"Launcher grid: page slides",     L"Settings: page and module changes",
@@ -413,6 +415,7 @@ bool App::Init(const std::wstring& cmd) {
     ApplyModules();
     if (cfg_.hideTaskbar) HideTaskbar();
     RegisterHotkeys();
+    CheckFocus(); // a Focus left on (or due by its schedule) carries on
     UpdateReservedSpace();
     CheckFullscreen();
     UpdateGlassInterest();
@@ -995,7 +998,11 @@ void App::OnToasts() {
         GetLocalTime(&n.when);
         notices_.push_back(n);
         if (notices_.size() > 50) notices_.erase(notices_.begin());
-        if (banner_ && !sys::DoNotDisturb() && !game_) banner_->Push(t.title, t.body, t.app, t.aumid, &t.icon);
+        if (Quiet()) {
+            if (cfg_.focusMode) ++heldNotices_;
+        } else if (banner_ && !game_) {
+            banner_->Push(t.title, t.body, t.app, t.aumid, &t.icon);
+        }
     }
     if (cal_) cal_->Refresh();
     if (dock_) dock_->UpdateBadges();
@@ -1617,6 +1624,58 @@ void App::SelfTestStep() {
                 ch.Clear();
             }
             t.Check(paste, L"Clipboard history: choosing an item puts it on the clipboard and moves it to the top");
+        }
+
+        // 32. Focus: when "an hour", "this evening" and "tomorrow morning" end, the Sleep schedule's
+        //     window across midnight, banners held while a Focus is on and counted in one banner
+        //     when it ends, and a Focus whose time is up turns itself off.
+        {
+            tm base = {};
+            base.tm_year = 2026 - 1900, base.tm_mon = 11, base.tm_mday = 11, base.tm_hour = 10, base.tm_isdst = -1;
+            const time_t ten = mktime(&base);
+            base.tm_hour = 3;
+            const time_t three = mktime(&base);
+            base.tm_hour = 18, base.tm_min = 50;
+            const time_t late = mktime(&base);
+            auto hourOf = [](time_t v, int* day = nullptr) {
+                tm t = {};
+                localtime_s(&t, &v);
+                if (day) *day = t.tm_mday;
+                return t.tm_hour * 60 + t.tm_min;
+            };
+            int d1 = 0, d2 = 0;
+            const bool spans = focus::Until(focus::kHour, ten) == ten + 3600 && hourOf(focus::Until(focus::kEvening, ten)) == 19 * 60 &&
+                               hourOf(focus::Until(focus::kMorning, ten), &d1) == 8 * 60 && d1 == 12 &&
+                               hourOf(focus::Until(focus::kMorning, three), &d2) == 8 * 60 && d2 == 11 &&
+                               focus::Until(focus::kEvening, late) == late + 3600 && focus::Until(focus::kForever, ten) == 0 &&
+                               focus::EveningLeft(ten) && !focus::EveningLeft(late);
+            const bool window = focus::InWindow(23 * 60, 7 * 60, 30) && focus::InWindow(23 * 60, 7 * 60, 23 * 60 + 5) &&
+                                !focus::InWindow(23 * 60, 7 * 60, 12 * 60) && !focus::InWindow(23 * 60, 7 * 60, 7 * 60) &&
+                                focus::InWindow(60, 120, 90) && !focus::InWindow(60, 60, 60) && focus::SecondsUntil(11 * 60, ten) == 3600 &&
+                                focus::SecondsUntil(10 * 60, ten) == 86400;
+            const bool text = focus::UntilText(0, ten) == mc::T(L"Nyala", L"On") &&
+                              focus::UntilText(focus::Until(focus::kEvening, ten), ten) == std::wstring(mc::T(L"Sampai ", L"Until ")) + L"19:00";
+            t.Check(spans && window && text, L"Focus: an hour, this evening and tomorrow morning end at the right time; Sleep spans midnight");
+
+            bool held = false, summary = false, expired = false;
+            if (banner_) {
+                banner_->Show(false);
+                SetFocusMode(focus::kWork, focus::kHour);
+                const time_t now = time(nullptr);
+                const bool on = FocusMode() == focus::kWork && Quiet() && FocusUntil() >= now + 3590 && FocusUntil() <= now + 3610;
+                Notify(L"Test notice", L"Should stay quiet");
+                Notify(L"Test notice 2", L"Should stay quiet too");
+                held = on && HeldNoticesForTest() == 2 && !banner_->Visible();
+                SetFocusMode(focus::kOff, focus::kForever);
+                summary = FocusMode() == focus::kOff && HeldNoticesForTest() == 0 && banner_->Visible();
+                banner_->Show(false);
+                cfg_.focusMode = focus::kDnd;
+                cfg_.focusUntil = static_cast<int>(time(nullptr)) - 5;
+                CheckFocus();
+                expired = FocusMode() == focus::kOff && cfg_.focusUntil == 0;
+                banner_->Show(false);
+            }
+            t.Check(held && summary && expired, L"Focus: banners stay quiet and are counted in one banner at the end; time's up turns it off");
         }
 
         // 28. Window tiling: halves, quarters and fill leave an even margin; Center keeps the size;
@@ -2300,8 +2359,102 @@ void App::Notify(const std::wstring& title, const std::wstring& body) {
     notices_.push_back(n);
     if (notices_.size() > 50) notices_.erase(notices_.begin());
     if (cal_) cal_->Refresh();
-    // Do Not Disturb keeps the list but shows no banner.
-    if (banner_ && !sys::DoNotDisturb() && !game_) banner_->Push(title, body);
+    // Do Not Disturb and Focus keep the list but show no banner.
+    if (Quiet()) {
+        if (cfg_.focusMode) ++heldNotices_;
+    } else if (banner_ && !game_) {
+        banner_->Push(title, body);
+    }
+}
+
+bool App::Quiet() const { return cfg_.focusMode != focus::kOff || (!(g_test.on || g_snap.on) && sys::DoNotDisturb()); }
+
+void App::SetFocusMode(int mode, int span, bool automatic) {
+    const int prev = cfg_.focusMode;
+    const time_t now = time(nullptr);
+    if (mode != focus::kOff) {
+        if (prev == focus::kOff) {
+            // Pause Windows' own banners too, and remember how Do Not Disturb was before.
+            cfg_.focusPrevDnd = !(g_test.on || g_snap.on) && sys::DoNotDisturb();
+            if (!(g_test.on || g_snap.on)) sys::SetDoNotDisturb(true);
+            heldNotices_ = 0;
+        }
+        cfg_.focusMode = mode;
+        cfg_.focusUntil = static_cast<int>(focus::Until(span, now));
+        cfg_.focusAuto = automatic;
+        mc::Log(L"Focus: %s on (%s)", focus::Name(mode).c_str(), focus::UntilText(focus::Until(span, now), now).c_str());
+    } else if (prev != focus::kOff) {
+        if (!(g_test.on || g_snap.on) && !cfg_.focusPrevDnd) sys::SetDoNotDisturb(false);
+        cfg_.focusMode = focus::kOff;
+        cfg_.focusUntil = 0;
+        cfg_.focusAuto = false;
+        mc::Log(L"Focus: off, %d notices came in meanwhile", heldNotices_);
+        // As on the Mac: one line about what came in while it was quiet.
+        if (heldNotices_ > 0 && banner_ && !game_ && ((g_test.on || g_snap.on) || !sys::DoNotDisturb()))
+            banner_->Push(focus::Name(prev) + mc::T(L" selesai", L" ended"),
+                          heldNotices_ == 1 ? mc::T(L"1 notifikasi masuk selama Focus. Ada di Pusat Notifikasi.",
+                                                    L"1 notification came in during Focus. It's in Notification Center.")
+                                            : std::to_wstring(heldNotices_) +
+                                                  mc::T(L" notifikasi masuk selama Focus. Ada di Pusat Notifikasi.",
+                                                        L" notifications came in during Focus. They're in Notification Center."));
+        heldNotices_ = 0;
+    }
+    if (!(g_test.on || g_snap.on)) cfg_.Save();
+    if (bar_) bar_->Invalidate();
+    if (cc_ && cc_->IsOpen()) cc_->Invalidate();
+    CheckFocus();
+}
+
+void App::OpenFocusPanel() {
+    if (!cc_) return;
+    if (cc_->IsOpen()) {
+        cc_->Close();
+        return;
+    }
+    CloseTransientPanels(cc_.get());
+    cc_->OpenFocus(bar_ ? bar_->PanelAnchor(0) : POINT{monRect_.right - 8, monRect_.top});
+}
+
+void App::SetSleepSchedule(bool on) {
+    cfg_.sleepSchedule = on;
+    if (!(g_test.on || g_snap.on)) cfg_.Save();
+    // Turning the schedule off ends a Sleep it started.
+    if (!on && cfg_.focusAuto && cfg_.focusMode) SetFocusMode(focus::kOff, focus::kForever);
+    else CheckFocus();
+}
+
+void App::CheckFocus() {
+    if (!hwnd_) return;
+    KillTimer(hwnd_, kTimerFocus);
+    const time_t now = time(nullptr);
+    tm lt = {};
+    localtime_s(&lt, &now);
+    const int minute = lt.tm_hour * 60 + lt.tm_min;
+    // Time's up.
+    if (cfg_.focusMode && cfg_.focusUntil && now >= cfg_.focusUntil) {
+        SetFocusMode(focus::kOff, focus::kForever);
+        return;
+    }
+    // The Sleep schedule: on at its start (unless another Focus is on), off at its end if it turned it on.
+    if (cfg_.sleepSchedule && !(g_test.on || g_snap.on)) {
+        const bool inside = focus::InWindow(cfg_.sleepFrom, cfg_.sleepTo, minute);
+        if (inside && !cfg_.focusMode) {
+            SetFocusMode(focus::kSleep, focus::kForever, true);
+            return;
+        }
+        if (!inside && cfg_.focusAuto && cfg_.focusMode) {
+            SetFocusMode(focus::kOff, focus::kForever);
+            return;
+        }
+    }
+    // Sleep until the next change (at most 15 minutes, so a sleeping PC or a changed clock is caught).
+    int wait = 15 * 60;
+    if (cfg_.focusMode && cfg_.focusUntil) wait = std::min<int>(wait, static_cast<int>(cfg_.focusUntil - now) + 1);
+    if (cfg_.sleepSchedule) {
+        wait = std::min(wait, focus::SecondsUntil(cfg_.sleepFrom, now));
+        wait = std::min(wait, focus::SecondsUntil(cfg_.sleepTo, now));
+    }
+    if (cfg_.focusMode || cfg_.sleepSchedule) SetTimer(hwnd_, kTimerFocus, static_cast<UINT>(std::max(1, wait)) * 1000, nullptr);
 }
 
 void App::Toast(const std::wstring& title, const std::wstring& body) {
@@ -2754,6 +2907,8 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
         if (w == kTimerPeek) {
             KillTimer(hwnd_, kTimerPeek);
             if (cfg_.hideTaskbar) taskbar::KeepHidden();
+        } else if (w == kTimerFocus) {
+            CheckFocus();
         } else if (w == kTimerShotSave) {
             SavePendingShot();
         } else if (w == kTimerTrim) {
@@ -2812,6 +2967,7 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
             CloseTransientPanels();
         } else if (w == PBT_APMRESUMEAUTOMATIC || w == PBT_APMRESUMESUSPEND) {
             OnPowerChanged();
+            CheckFocus(); // a Focus may have ended, or the night begun, while the PC slept
             Woke(L"sleep");
         }
         return TRUE;
@@ -3356,6 +3512,10 @@ void App::SnapshotStep() {
                              "- Charcoal\n- Corn, 6 ears\n- Lemons\n\t- one for the fish\n\nRemember: the shop closes at 9 on Saturdays.\n");
         if (st == L"quicklook-image") ocr::SetAvailableForTest(true); // shows "Copy Text" even where Windows can't read
         quicklook_->OpenNowForTest(f);
+    }
+    if (st == L"focus" && cc_) {
+        SetFocusMode(focus::kWork, focus::kHour);
+        cc_->OpenFocus(bar_ ? bar_->PanelAnchor(0) : POINT{monRect_.right - 8, monRect_.top});
     }
     if (st == L"clip" && clip_) {
         // A day's worth of copies: text, a link, files, a picture, one pinned.
