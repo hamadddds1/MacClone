@@ -14,6 +14,8 @@ const Theme& Th();
 void SetDark(bool dark);
 // Theme color (0 blue 1 purple 2 pink 3 red 4 orange 5 yellow 6 green 7 graphite).
 void SetAccent(int accent);
+// The accent picked from the wallpaper (0xRRGGBB, -1 none), used when the accent is 8.
+void SetWallpaperAccent(int rgb);
 D2D1_COLOR_F Accent(int i);
 
 D2D1_COLOR_F Rgba(int r, int g, int b, float a = 1.0f);

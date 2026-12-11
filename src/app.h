@@ -182,6 +182,7 @@ public:
     DeviceHud* Hud() { return deviceHud_.get(); }
     Island* GetIsland() { return island_.get(); }
     void OnPrivacy();
+    void UpdateWallpaperAccent(); // reads the wallpaper's color in the background when the accent follows it
     static std::vector<ical::Event> TestEvents();
     ical::Feed& CalFeed() { return calFeed_; }
     bool CalendarLinked() const { return !cfg_.calLink.empty() || cfg_.calHolidays; }
@@ -321,6 +322,7 @@ private:
     std::unique_ptr<Island> island_;
     std::vector<privacy::User> privacyWas_;
     ical::Feed calFeed_;
+    bool wallAccentBusy_ = false;
     std::vector<Notice> notices_;
 };
 

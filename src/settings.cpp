@@ -867,16 +867,24 @@ void SettingsWindow::PageLook(ID2D1DeviceContext* dc) {
         const D2D1_RECT_F r = Card(dc, 56.0f);
         if (InView(r)) {
             Text(dc, mc::T(L"Warna aksen", L"Accent color"), D2D1::RectF(r.left + 14, r.top, r.left + 200, r.bottom), 13.0f, th.text);
-            for (int i = 0; i < 8; ++i) {
-                const float cx = r.right - 24 - (7 - i) * 30, cy = (r.top + r.bottom) / 2;
+            for (int i = 0; i < 9; ++i) {
+                const float cx = r.right - 24 - (8 - i) * 30, cy = (r.top + r.bottom) / 2;
                 const int id = kIdW + 10 + i;
                 HitArea(id, D2D1::RectF(cx - 12, cy - 12, cx + 12, cy + 12));
                 if (Clicked(id) && c.accent != i) {
                     c.accent = i;
                     ui::SetAccent(i);
+                    if (i == 8) App::Get().UpdateWallpaperAccent();
                     Changed();
                 }
-                FillCircle(dc, cx, cy, 10, Accent(i));
+                if (i == 8) {
+                    // From the wallpaper: a ring of colors around the color it picked.
+                    static const int kRing[6][3] = {{255, 69, 58}, {255, 159, 10}, {48, 209, 88}, {10, 132, 255}, {191, 90, 242}, {255, 55, 135}};
+                    for (int k = 0; k < 6; ++k) ArcStroke(dc, cx, cy, 8.5f, k * 60.0f, k * 60.0f + 61, Rgba(kRing[k][0], kRing[k][1], kRing[k][2]), 3.0f);
+                    FillCircle(dc, cx, cy, 5.5f, Accent(8));
+                } else {
+                    FillCircle(dc, cx, cy, 10, Accent(i));
+                }
                 if (c.accent == i) FillCircle(dc, cx, cy, 3.5f, Rgba(255, 255, 255));
             }
         }

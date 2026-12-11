@@ -15,7 +15,7 @@ struct Config {
     bool firstRunDone = false;   // the intro has been finished once
     bool reduceMotion = false;
     std::wstring uiFont = L"Inter"; // interface font: "Inter" (bundled), "" = Windows' Segoe UI, or an installed family
-    int accent = 0;              // theme color: 0 blue 1 purple 2 pink 3 red 4 orange 5 yellow 6 green 7 graphite
+    int accent = 0;              // theme color: 0 blue 1 purple 2 pink 3 red 4 orange 5 yellow 6 green 7 graphite 8 from the wallpaper
     // Full screen: the dock and menu bar stay on top of maximized and full-screen apps (like the
     // Windows taskbar). Games are detected separately.
     bool hideInFullscreen = false; // hide for every full-screen app

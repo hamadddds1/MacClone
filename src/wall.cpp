@@ -358,4 +358,77 @@ bool Dynamic::Update(int mode, const std::wstring& folder, bool force) {
     return true;
 }
 
+int PickAccent(const uint8_t* bgra, int w, int h, int stride) {
+    const int kBuckets = 24;
+    double weight[kBuckets] = {}, sr[kBuckets] = {}, sg[kBuckets] = {}, sb[kBuckets] = {};
+    double total = 0;
+    for (int y = 0; y < h; ++y) {
+        const uint8_t* row = bgra + static_cast<size_t>(y) * stride;
+        for (int x = 0; x < w; ++x) {
+            const float b = row[x * 4] / 255.0f, g = row[x * 4 + 1] / 255.0f, r = row[x * 4 + 2] / 255.0f;
+            const float mx = std::max({r, g, b}), mn = std::min({r, g, b}), d = mx - mn;
+            total += 1;
+            const float s = mx > 0 ? d / mx : 0;
+            if (mx < 0.15f || s < 0.22f || d < 0.06f) continue; // dark or gray: no color to take
+            float hue;
+            if (mx == r) hue = std::fmod((g - b) / d + 6.0f, 6.0f);
+            else if (mx == g) hue = (b - r) / d + 2.0f;
+            else hue = (r - g) / d + 4.0f;
+            const int k = std::min(kBuckets - 1, static_cast<int>(hue / 6.0f * kBuckets));
+            const double wgt = s * s * mx; // vivid colors count more than pale ones
+            weight[k] += wgt, sr[k] += r * wgt, sg[k] += g * wgt, sb[k] += b * wgt;
+        }
+    }
+    int best = -1;
+    double bestScore = 0, sum = 0;
+    for (int k = 0; k < kBuckets; ++k) {
+        sum += weight[k];
+        const double score = weight[k] + 0.5 * (weight[(k + 1) % kBuckets] + weight[(k + kBuckets - 1) % kBuckets]);
+        if (score > bestScore) bestScore = score, best = k;
+    }
+    if (best < 0 || total <= 0 || sum / total < 0.01) return -1;
+    float r = static_cast<float>(sr[best] / weight[best]), g = static_cast<float>(sg[best] / weight[best]),
+          b = static_cast<float>(sb[best] / weight[best]);
+    // Keep the hue; set saturation and brightness to what a button color needs.
+    const float mx = std::max({r, g, b}), mn = std::min({r, g, b});
+    const float s = mx > 0 ? (mx - mn) / mx : 0;
+    const float ns = std::clamp(s, 0.6f, 0.88f), nv = std::clamp(mx, 0.78f, 0.95f);
+    auto fix = [&](float c) {
+        const float t = mx > mn ? (c - mn) / (mx - mn) : 0; // 0 for the smallest channel, 1 for the largest
+        return nv * (1 - ns + ns * t);
+    };
+    r = fix(r), g = fix(g), b = fix(b);
+    auto u8 = [](float v) { return static_cast<int>(std::clamp(v, 0.0f, 1.0f) * 255 + 0.5f); };
+    return (u8(r) << 16) | (u8(g) << 8) | u8(b);
+}
+
+int WallpaperAccent() {
+    const std::wstring path = Current();
+    if (path.empty() || GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        const COLORREF c = GetSysColor(COLOR_DESKTOP);
+        const uint8_t px[4] = {GetBValue(c), GetGValue(c), GetRValue(c), 255};
+        return PickAccent(px, 1, 1, 4);
+    }
+    ComPtr<IWICImagingFactory> wic;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)))) return -1;
+    ComPtr<IWICBitmapDecoder> dec;
+    ComPtr<IWICBitmapFrameDecode> frame;
+    if (FAILED(wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec)) ||
+        FAILED(dec->GetFrame(0, &frame)))
+        return -1;
+    UINT w = 0, h = 0;
+    frame->GetSize(&w, &h);
+    if (!w || !h) return -1;
+    const UINT tw = 96, th = std::max(1u, static_cast<UINT>(96.0 * h / w));
+    ComPtr<IWICBitmapScaler> scaler;
+    ComPtr<IWICFormatConverter> conv;
+    if (FAILED(wic->CreateBitmapScaler(&scaler)) || FAILED(scaler->Initialize(frame.Get(), tw, th, WICBitmapInterpolationModeFant)) ||
+        FAILED(wic->CreateFormatConverter(&conv)) ||
+        FAILED(conv->Initialize(scaler.Get(), GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)))
+        return -1;
+    std::vector<uint8_t> px(static_cast<size_t>(tw) * th * 4);
+    if (FAILED(conv->CopyPixels(nullptr, tw * 4, static_cast<UINT>(px.size()), px.data()))) return -1;
+    return PickAccent(px.data(), static_cast<int>(tw), static_cast<int>(th), static_cast<int>(tw * 4));
+}
+
 }  // namespace wall

@@ -435,6 +435,7 @@ bool App::Init(const std::wstring& cmd) {
     sys::Start(hwnd_);
     bt::Start(hwnd_);
     privacy::Start(hwnd_);
+    UpdateWallpaperAccent();
     taskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
     shellHookMsg_ = RegisterWindowMessageW(L"SHELLHOOK");
     RegisterShellHookWindow(hwnd_);
@@ -741,6 +742,7 @@ void App::ApplyConfig() {
         if (want != monitor_) ScreenChanged();
     }
     ui::SetAccent(cfg_.accent);
+    UpdateWallpaperAccent();
     ui::SetFontFamily(cfg_.uiFont);
     update::SetFeedOverride(cfg_.updateFeed);
     UpdateTheme();
@@ -1928,6 +1930,30 @@ void App::SelfTestStep() {
                     L"Calendar links: iCal events read (time zones, all-day, repeats, skipped days) and the day's events listed");
         }
 
+        // 39. Accent from the wallpaper: a sunset picture gives an orange accent, a gray one none,
+        //     and the theme follows it.
+        {
+            std::vector<uint8_t> px(64 * 36 * 4);
+            for (int y = 0; y < 36; ++y)
+                for (int x = 0; x < 64; ++x) {
+                    uint8_t* p = &px[(y * 64 + x) * 4];
+                    const bool sun = y < 14;
+                    p[0] = sun ? 40 : 90, p[1] = sun ? 120 : 92, p[2] = sun ? 240 : 95, p[3] = 255; // BGRA: orange sky, gray sea
+                }
+            const int rgb = wall::PickAccent(px.data(), 64, 36, 64 * 4);
+            const int r = (rgb >> 16) & 255, g = (rgb >> 8) & 255, b = rgb & 255;
+            const bool orange = rgb >= 0 && r > 180 && g > 70 && g < 170 && b < 80;
+            for (size_t i = 0; i < px.size(); i += 4) px[i] = px[i + 1] = px[i + 2] = 128;
+            const bool gray = wall::PickAccent(px.data(), 64, 36, 64 * 4) == -1;
+            const int keepAccent = cfg_.accent;
+            ui::SetWallpaperAccent(0x30C060);
+            ui::SetAccent(8);
+            const D2D1_COLOR_F a = ui::Th().accent;
+            const bool follows = a.g > a.r && a.g > a.b;
+            ui::SetAccent(keepAccent);
+            t.Check(orange && gray && follows, L"Accent from the wallpaper: a sunset gives orange, gray gives none, and the theme follows it");
+        }
+
         // 28. Window tiling: halves, quarters and fill leave an even margin; Center keeps the size;
         //     a window tiled and then sent back gets its own size again.
         {
@@ -2509,6 +2535,18 @@ std::vector<ical::Event> App::TestEvents() {
     };
     return {ev(0, 9, 30, 30, L"Stand-up"), ev(0, 13, 0, 60, L"Lunch with Rina"), ev(0, 16, 0, 45, L"Review MacClone build"),
             ev(0, 0, 0, 0, L"Mom's birthday", true), ev(3, 0, 0, 0, L"Public holiday", true, true), ev(5, 19, 0, 120, L"Futsal")};
+}
+
+void App::UpdateWallpaperAccent() {
+    if (cfg_.accent != 8 || wallAccentBusy_) return;
+    wallAccentBusy_ = true;
+    HWND h = hwnd_;
+    std::thread([h] {
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        const int rgb = wall::WallpaperAccent();
+        CoUninitialize();
+        PostMessageW(h, WM_MC_ACCENT, static_cast<WPARAM>(rgb), 0);
+    }).detach();
 }
 
 void App::OnPrivacy() {
@@ -3259,6 +3297,12 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
     case WM_MC_CALENDAR:
         if (cal_) cal_->Refresh();
         return 0;
+    case WM_MC_ACCENT:
+        wallAccentBusy_ = false;
+        mc::Log(L"Accent from the wallpaper: %06x", static_cast<int>(w));
+        ui::SetWallpaperAccent(static_cast<int>(w));
+        for (Surface* s : Gfx::Get().Surfaces()) s->Invalidate();
+        return 0;
     case WM_DEVICECHANGE:
         // A device came or went (headphones connecting are one): read the Bluetooth list again.
         if (w == DBT_DEVNODES_CHANGED || w == DBT_DEVICEARRIVAL || w == DBT_DEVICEREMOVECOMPLETE) bt::Refresh();
@@ -3406,7 +3450,10 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_SETTINGCHANGE:
         if (l && !lstrcmpW(reinterpret_cast<const wchar_t*>(l), L"ImmersiveColorSet")) UpdateTheme();
-        if (w == SPI_SETDESKWALLPAPER) glass::Glass::Get().ReloadWallpaper();
+        if (w == SPI_SETDESKWALLPAPER) {
+            glass::Glass::Get().ReloadWallpaper();
+            UpdateWallpaperAccent();
+        }
         return 0;
     case WM_DISPLAYCHANGE:
     case WM_DPICHANGED:

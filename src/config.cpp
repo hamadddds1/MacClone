@@ -135,7 +135,7 @@ void Config::Load() {
     hideTaskbar = ReadBool(path, L"General", L"HideTaskbar", true);
     firstRunDone = ReadBool(path, L"General", L"FirstRunDone", false);
     reduceMotion = ReadBool(path, L"General", L"ReduceMotion", false);
-    accent = Clampi(ReadInt(path, L"General", L"Accent", 0), 0, 7);
+    accent = Clampi(ReadInt(path, L"General", L"Accent", 0), 0, 8);
     hideInFullscreen = ReadBool(path, L"General", L"HideInFullscreen", false);
     hideInGames = ReadBool(path, L"General", L"HideInGames", true);
 

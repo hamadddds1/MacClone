@@ -14,6 +14,7 @@ Theme g_theme;
 bool g_themeInit = false;
 
 int g_accent = 0;
+int g_wallAccent = -1; // 0xRRGGBB picked from the wallpaper
 
 D2D1_COLOR_F AccentColor(int i, bool dark) {
     switch (i) {
@@ -24,6 +25,12 @@ D2D1_COLOR_F AccentColor(int i, bool dark) {
     case 5: return dark ? Rgba(240, 190, 20) : Rgba(220, 170, 0);    // yellow
     case 6: return dark ? Rgba(48, 209, 88) : Rgba(40, 180, 75);     // green
     case 7: return dark ? Rgba(152, 152, 157) : Rgba(128, 128, 133); // graphite
+    case 8: {                                                         // from the wallpaper
+        if (g_wallAccent < 0) return dark ? Rgba(10, 132, 255) : Rgba(0, 122, 255);
+        const int r = (g_wallAccent >> 16) & 255, g = (g_wallAccent >> 8) & 255, b = g_wallAccent & 255;
+        // A little lighter on dark, a little deeper on light, like the built-in ones.
+        return dark ? Rgba(std::min(255, r + 12), std::min(255, g + 12), std::min(255, b + 12)) : Rgba(r * 92 / 100, g * 92 / 100, b * 92 / 100);
+    }
     default: return dark ? Rgba(10, 132, 255) : Rgba(0, 122, 255);   // blue
     }
 }
@@ -57,7 +64,10 @@ void BuildTheme(bool dark) {
         t.danger = Rgba(255, 59, 48);
     }
     t.accent = AccentColor(g_accent, dark);
-    t.onAccent = g_accent == 5 ? Rgba(0, 0, 0, 0.85f) : Rgba(255, 255, 255);
+    // Dark text on light accents (yellow, or a pale wallpaper color).
+    const D2D1_COLOR_F a = t.accent;
+    const bool light = 0.299f * a.r + 0.587f * a.g + 0.114f * a.b > 0.72f;
+    t.onAccent = (g_accent == 5 || light) ? Rgba(0, 0, 0, 0.85f) : Rgba(255, 255, 255);
     g_theme = t;
     g_themeInit = true;
 }
@@ -249,6 +259,12 @@ const Theme& Th() {
 }
 
 void SetDark(bool dark) { BuildTheme(dark); }
+void SetWallpaperAccent(int rgb) {
+    if (rgb == g_wallAccent) return;
+    g_wallAccent = rgb;
+    if (g_accent == 8) BuildTheme(g_theme.dark);
+}
+
 void SetAccent(int accent) {
     g_accent = accent;
     BuildTheme(g_theme.dark);

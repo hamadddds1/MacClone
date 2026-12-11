@@ -48,6 +48,12 @@ bool SaveJpeg(const IconPixels& img, const std::wstring& path);
 std::wstring Current();
 bool Set(const std::wstring& path);
 
+// Accent color from the wallpaper: the most common vivid color, made bright enough for buttons.
+// Returns 0xRRGGBB, or -1 when the picture has no real color (gray, black, white).
+int PickAccent(const uint8_t* bgra, int w, int h, int stride);
+// Reads the desktop picture (or its plain color) and picks its accent. Slow: call off the UI thread.
+int WallpaperAccent();
+
 // Keeps the wallpaper up to date. Renders and sets it on a worker thread, so the UI never waits.
 class Dynamic {
 public:
