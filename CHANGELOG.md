@@ -2,6 +2,20 @@
 
 Older release notes. The newest ones are at the top of the [README](README.md).
 
+## What's new in 0.0.0.6
+
+- **Dynamic Island.** A music pill at the top of the screen, the player on hover, and news when headphones connect, the charger plugs in or Focus changes.
+- **Bluetooth in Control Center.** Connect and disconnect headphones in a tap, with an animated card when they join.
+- **A simpler music player.** A small popup under the menu bar's music icon replaces the floating player. It follows the app that plays, and Ctrl+Alt+Space plays or pauses anywhere.
+- **A livelier menu bar.** Status icons animate, and it can show CPU, memory and network speed, a camera and microphone dot, other apps' tray icons, and your calendar events.
+- **Spotlight, Mission Control and a Mac-style Alt+Tab.** Find files, settings and unit conversions, see every window at once, and switch with big app icons.
+- **Quick Look, Stage Manager, desktop widgets and window tiling.**
+- **Better screenshots.** A thumbnail slides in after each one, with a pencil to blur parts; Win+Alt+S takes scrolling screenshots and Win+Shift+C copies any color.
+- **Clipboard history and Live Text.** Win+Alt+V shows what you copied; Win+Shift+T copies text from anywhere on screen.
+- **Focus modes and grouped notifications.** Do Not Disturb, Work, Personal and Sleep; notifications stack per app; the dock shows badges.
+- **Dynamic wallpaper and an accent color from your wallpaper.**
+- **Steadier and lighter.** A second monitor works, settings survive a crash, MacClone pauses while the PC is locked, and closed windows give their memory back.
+
 ## What's new in 0.0.0.5
 
 - **MacClone updates itself.** It looks for a new release 30 seconds after it starts and then every

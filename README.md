@@ -7,7 +7,7 @@
 **A macOS-inspired desktop for Windows 10 and 11.**
 Dock, menu bar, Control Center, Dynamic Island, Spotlight and more, in one small C++ program.
 
-[**Download MacCloneSetup.exe**](https://github.com/hamadddds1/MacClone/releases/latest) · Version 0.0.0.6 · Free · No admin needed
+[**Download MacCloneSetup.exe**](https://github.com/hamadddds1/MacClone/releases/latest) · Version 0.0.0.7 · Free · No admin needed
 
 <img src="docs/screenshots/hero.jpg" alt="MacClone desktop with the Dynamic Island playing music and Control Center open">
 
@@ -87,7 +87,7 @@ screen and copies its HEX code. Win+Shift+T copies the text in any part of the s
 
 <table>
 <tr>
-<td width="50%"><img src="docs/screenshots/macchat.jpg" alt="MacChat"><br><b>MacChat.</b> Help > MacChat talks to opencode on your PC.</td>
+<td width="50%"><img src="docs/screenshots/macchat.jpg" alt="MacChat"><br><b>MacChat.</b> Help > MacChat talks to opencode on your PC and keeps your chats.</td>
 <td width="50%"><img src="docs/screenshots/settings.jpg" alt="Settings"><br><b>Settings.</b> Theme, accent color (or one taken from your wallpaper), glass, dock, menu bar and more.</td>
 </tr>
 <tr>
@@ -115,19 +115,16 @@ screen and copies its HEX code. Win+Shift+T copies the text in any part of the s
 Each shortcut can be turned off in Settings > Launcher. If another app already uses one, MacClone
 leaves it to that app.
 
-## What's new in 0.0.0.6
+## What's new in 0.0.0.7
 
-- **Dynamic Island.** A music pill at the top of the screen, the player on hover, and news when headphones connect, the charger plugs in or Focus changes.
-- **Bluetooth in Control Center.** Connect and disconnect headphones in a tap, with an animated card when they join.
-- **A simpler music player.** A small popup under the menu bar's music icon replaces the floating player. It follows the app that plays, and Ctrl+Alt+Space plays or pauses anywhere.
-- **A livelier menu bar.** Status icons animate, and it can show CPU, memory and network speed, a camera and microphone dot, other apps' tray icons, and your calendar events.
-- **Spotlight, Mission Control and a Mac-style Alt+Tab.** Find files, settings and unit conversions, see every window at once, and switch with big app icons.
-- **Quick Look, Stage Manager, desktop widgets and window tiling.**
-- **Better screenshots.** A thumbnail slides in after each one, with a pencil to blur parts; Win+Alt+S takes scrolling screenshots and Win+Shift+C copies any color.
-- **Clipboard history and Live Text.** Win+Alt+V shows what you copied; Win+Shift+T copies text from anywhere on screen.
-- **Focus modes and grouped notifications.** Do Not Disturb, Work, Personal and Sleep; notifications stack per app; the dock shows badges.
-- **Dynamic wallpaper and an accent color from your wallpaper.**
-- **Steadier and lighter.** A second monitor works, settings survive a crash, MacClone pauses while the PC is locked, and closed windows give their memory back.
+- **MacChat keeps your chats.** Every chat is saved and comes back after a restart, and a chat picks up where it left off with opencode.
+- **A tidier chat list.** Chats sort into Pinned, Today, Yesterday and older days. Hover a chat and click **…** (or right-click) to rename it in place, pin it, copy it or delete it.
+- **A mark for each model.** DeepSeek, Nemotron, Big Pickle and other model families each get their own small round mark in the list and next to replies.
+- **See how full the chat is.** A ring in the title bar shows how much of the model's context the chat uses, warns when it's nearly full, and notes when the chat was compacted.
+- **Screenshots of the Live glass.** Print Screen, Alt+Print Screen and Win+Shift+S now capture MacClone with its real Live glass: MacClone holds the key for a moment, shows itself to the capture, then passes the key on.
+- **Control Center no longer takes MacClone down.** The parts that read Night Light, Battery Saver, Airplane mode, Bluetooth and music info now run guarded; one that keeps failing turns itself off (Settings > About can turn it back on), and the log names the exact function if anything still crashes.
+- **Alt+Tab stays MacClone's.** The keyboard hook that keeps Windows' own Alt+Tab away now reinstalls itself if Windows drops it.
+- **Wallpaper glass follows live wallpapers.** With Wallpaper Engine or Lively, the Wallpaper glass now blurs the picture they show, refreshed every minute.
 
 ## What's in it
 
@@ -138,7 +135,7 @@ leaves it to that app.
 | Menu bar | Done | Logo menu, active app name and menu, Wi-Fi/Ethernet, battery, volume, Control Center, search, English date and clock (12/24 h follows the Windows locale) |
 | Control Center | Done | Wi-Fi, Bluetooth, Network, Do Not Disturb, Dark mode, brightness, volume, music with album art |
 | Music | Done, not yet run on real Windows | A popup under the menu bar's music icon and in the Dynamic Island: album art, audio bars, seek, play/pause/next/back; follows the app that plays |
-| MacChat | Works with opencode | Help > MacChat. Needs `opencode.exe` installed; replies come from opencode |
+| MacChat | Works with opencode | Help > MacChat. Needs `opencode.exe` installed; replies come from opencode. Chats are saved in `%APPDATA%\MacClone\chats`; rename, pin and delete them in the list |
 | Calendar | Done | Opens from the clock |
 | Launcher | Done | Alt+Space (or Ctrl+Space) search for apps, files, web and quick math, plus an apps grid with pages |
 | Intro + preview | Done | First-run intro, live previews of every module |
