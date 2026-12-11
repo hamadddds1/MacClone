@@ -27,7 +27,13 @@ void SetQuickLookOpen(bool open);
 bool Installed();
 // While a game is in front, Alt+Tab stays Windows' own.
 void SetBlocked(bool blocked);
-enum : UINT { kMsgNext = WM_APP + 0x3C0, kMsgCommit, kMsgCancel, kMsgQuickLook, kMsgQuickLookClose, kMsgQuickLookNav };
+// While MacClone keeps itself out of screen captures (Live glass), the hook holds back Print
+// Screen (with any modifiers) and Win+Shift+S and tells `target` (kMsgShotKey); once MacClone
+// shows in captures, ReplayShotKey sends the key on to Windows. If MacClone doesn't answer within
+// 0.4 s the key goes on anyway. nullptr stops.
+bool SetShotTarget(HWND target);
+void ReplayShotKey();
+enum : UINT { kMsgNext = WM_APP + 0x3C0, kMsgCommit, kMsgCancel, kMsgQuickLook, kMsgQuickLookClose, kMsgQuickLookNav, kMsgShotKey };
 } // namespace switcher
 
 class AppSwitcher : public ImmSurface {

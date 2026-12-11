@@ -162,6 +162,8 @@ public:
     // A screenshot key was pressed (Print Screen, Win+Shift+S): let screen captures see MacClone
     // for a few seconds, with the live glass picture held still meanwhile.
     void OnScreenshotKey();
+    void OnShotKeyHeld();
+    bool ScreenshotToolOpen() const;
     bool VisibleToCapture() const;
     void ShowIntro();
     // Software update: asks GitHub now and shows the update card with the answer.

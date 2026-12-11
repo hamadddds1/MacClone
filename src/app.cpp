@@ -29,6 +29,8 @@
 #include "spotlight.h"
 #include "mission.h"
 #include "switcher.h"
+
+#include <dwmapi.h>
 #include "quicklook.h"
 #include "stage.h"
 #include "widgets.h"
@@ -75,10 +77,12 @@ const UINT_PTR kTimerShotSave = 13; // no shot file came: save the clipboard pic
 const UINT_PTR kTimerFocus = 14; // next Focus change (end time or Sleep schedule)
 const UINT_PTR kTimerWall = 15;  // next dynamic wallpaper picture
 const UINT_PTR kTimerCal = 16;   // read the calendar links again (every 30 minutes)
+const UINT_PTR kTimerShotReplay = 17; // the held screenshot key goes on (see OnShotKeyHeld)
 const double kShotKeyWindow = 25.0; // seconds after a screenshot key in which a new clipboard picture counts
 const UINT kTrimAfterStartMs = 45000, kReleaseSoonAfterLockMs = 20000; // panels let go 15 s after closing
 const UINT kUpdateFirstMs = 30000, kUpdateEveryMs = 6 * 3600 * 1000;
 const UINT kShotVisibleMs = 10000, kShotThawMs = 250;
+const UINT kShotReplayMs = 60; // after MacClone shows to captures, the held screenshot key goes on
 const UINT kMsgRestoreDone = WM_APP + 91;
 const GUID kPowerSaving = {0xe00958c0, 0xc213, 0x4ace, {0xac, 0x77, 0xfe, 0xcc, 0xed, 0x2e, 0xee, 0xa5}}; // GUID_POWER_SAVING_STATUS
 const GUID kBatteryPercent = {0xa7ad8041, 0xb45a, 0x4cae, {0x87, 0xa3, 0xee, 0xcb, 0xb4, 0x68, 0xa9, 0xe1}}; // GUID_BATTERY_PERCENTAGE_REMAINING
@@ -578,6 +582,7 @@ void App::Shutdown() {
     banner_.reset();
     launcher_.reset();
     mission_.reset();
+    switcher::SetShotTarget(nullptr);
     switcher_.reset();
     quicklook_.reset();
     picker_.reset();
@@ -3424,6 +3429,9 @@ bool App::VisibleToCapture() const { return !Gfx::Get().ExcludingFromCapture(); 
 void App::UpdateCaptureVisibility() {
     const bool live = glass::Glass::Get().Mode() == glass::kLive;
     Gfx::Get().SetExcludeFromCapture(live && !shotVisible_);
+    // The keyboard hook holds the screenshot keys back until MacClone shows in captures.
+    static const bool testHook = GetEnvironmentVariableW(L"MACCLONE_TEST_SHOT_HOOK", nullptr, 0) > 0; // tests (Wine has no live glass)
+    if (!g_test.on) switcher::SetShotTarget(live || testHook ? hwnd_ : nullptr);
     // Listen for the screenshot keys only while MacClone hides from captures. Raw input only
     // reports keys (it never delays or changes them) and costs nothing between key presses.
     const bool want = live || (thumb_ && clipListen_);
@@ -3502,6 +3510,34 @@ void App::SavePendingShot() {
     if (!game_) thumb_->Present(path, px);
 }
 
+// Snipping Tool's area picker (or its window) is in front.
+bool App::ScreenshotToolOpen() const {
+    HWND fg = GetForegroundWindow();
+    DWORD pid = 0;
+    if (!fg || !GetWindowThreadProcessId(fg, &pid) || !pid) return false;
+    HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!p) return false;
+    wchar_t path[MAX_PATH] = {};
+    DWORD n = MAX_PATH;
+    const bool ok = QueryFullProcessImageNameW(p, 0, path, &n) != FALSE;
+    CloseHandle(p);
+    if (!ok) return false;
+    const wchar_t* name = wcsrchr(path, L'\\');
+    name = name ? name + 1 : path;
+    return _wcsicmp(name, L"ScreenClippingHost.exe") == 0 || _wcsicmp(name, L"SnippingTool.exe") == 0 ||
+           _wcsicmp(name, L"ScreenSketch.exe") == 0;
+}
+
+void App::OnShotKeyHeld() {
+    // The hook holds the key: show MacClone to captures first (glass frozen, so it never blurs a
+    // picture of itself), wait until Windows has drawn the screen that way, then let the key go on.
+    shotKeyAt_ = mc::Now();
+    OnScreenshotKey();
+    // Windows applies the change at its next screen refresh; a few refreshes later the key goes
+    // on. (A timer, not DwmFlush: that can wait for ever where nothing is composed.)
+    SetTimer(hwnd_, kTimerShotReplay, kShotReplayMs, nullptr);
+}
+
 void App::OnScreenshotKey() {
     if (glass::Glass::Get().Mode() != glass::kLive) return; // already visible to captures
     glass::Glass::Get().SetFrozen(true); // first, so the glass never copies a picture of MacClone
@@ -3561,6 +3597,9 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
             for (Surface* s : Gfx::Get().Surfaces())
                 if (dynamic_cast<GlassSource*>(s) || s->Visible()) s->Invalidate();
         if (rawKeys_ && glass::Glass::Get().Mode() != glass::kLive) UpdateCaptureVisibility(); // live fell back
+        return 0;
+    case switcher::kMsgShotKey:
+        OnShotKeyHeld();
         return 0;
     case WM_MC_TURNEDOFF:
         for (const std::wstring& name : crash::TakeNewlyOff())
@@ -3709,8 +3748,15 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
             SnapshotStep();
         } else if (w == kTimerSelfTest) {
             SelfTestStep();
+        } else if (w == kTimerShotReplay) {
+            KillTimer(hwnd_, kTimerShotReplay);
+            switcher::ReplayShotKey();
         } else if (w == kTimerShotHide) {
             KillTimer(hwnd_, kTimerShotHide);
+            if (ScreenshotToolOpen()) { // still choosing an area: stay visible
+                SetTimer(hwnd_, kTimerShotHide, 1000, nullptr);
+                return 0;
+            }
             shotVisible_ = false;
             UpdateCaptureVisibility();
             SetTimer(hwnd_, kTimerShotThaw, kShotThawMs, nullptr);

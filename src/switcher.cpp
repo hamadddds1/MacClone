@@ -23,11 +23,105 @@ bool g_active = false;  // hook thread only
 bool g_altDown = false; // hook thread only: Alt as the keys said (some systems leave LLKHF_ALTDOWN off)
 bool g_spaceHeld = false; // hook thread only: a Space that Quick Look took
 
+// Screenshot keys held back while MacClone becomes visible to captures (see SetShotTarget).
+std::atomic<HWND> g_shotTarget{nullptr};
+const ULONG_PTR kOurInput = 0x4D43534BUL; // "MCSK": keys MacClone sends itself
+struct HeldShot {
+    bool on = false;
+    DWORD vk = 0, scan = 0, flags = 0;
+    bool upSeen = false;            // the real key-up came while it was held
+    bool win = false, shift = false, alt = false, ctrl = false; // modifiers when it was pressed
+    DWORD at = 0;
+} g_shot; // hook thread only
+const UINT kThreadReplay = WM_APP + 1;
+UINT_PTR g_timerReplay = 0, g_timerRehook = 0; // hook thread only (thread timers get their ids from Windows)
+const UINT kReplayLateMs = 400;   // MacClone didn't answer: replay anyway
+const UINT kRehookMs = 20000;     // Windows drops a hook that was slow once; put it back now and then
+HHOOK g_hook = nullptr;           // hook thread only
+
+bool Down(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+
+void Key(std::vector<INPUT>& in, DWORD vk, bool up, DWORD scan = 0, bool extended = false) {
+    INPUT i = {};
+    i.type = INPUT_KEYBOARD;
+    i.ki.wVk = static_cast<WORD>(vk);
+    i.ki.wScan = static_cast<WORD>(scan ? scan : MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
+    i.ki.dwFlags = (up ? KEYEVENTF_KEYUP : 0) | (extended ? KEYEVENTF_EXTENDEDKEY : 0);
+    i.ki.dwExtraInfo = kOurInput;
+    in.push_back(i);
+}
+
+// Sends the held key again, now that MacClone shows in captures. Modifiers let go of meanwhile
+// are pressed around it, so Alt+Print Screen or Win+Shift+S still mean what they meant.
+void ReplayHeld() {
+    if (!g_shot.on) return;
+    g_shot.on = false;
+    if (g_timerReplay) KillTimer(nullptr, g_timerReplay);
+    g_timerReplay = 0;
+    std::vector<INPUT> in;
+    std::vector<DWORD> added;
+    auto need = [&](bool wanted, DWORD vk, bool now) {
+        if (wanted && !now) {
+            Key(in, vk, false);
+            added.push_back(vk);
+        }
+    };
+    need(g_shot.ctrl, VK_LCONTROL, Down(VK_CONTROL));
+    need(g_shot.alt, VK_LMENU, Down(VK_MENU));
+    need(g_shot.shift, VK_LSHIFT, Down(VK_SHIFT));
+    need(g_shot.win, VK_LWIN, Down(VK_LWIN) || Down(VK_RWIN));
+    const bool ext = (g_shot.flags & LLKHF_EXTENDED) != 0;
+    Key(in, g_shot.vk, false, g_shot.scan, ext);
+    // Up right away when the real key is up already (or was let go of meanwhile); otherwise the
+    // real key-up follows on its own.
+    const bool upNow = g_shot.upSeen || !Down(static_cast<int>(g_shot.vk));
+    if (upNow) Key(in, g_shot.vk, true, g_shot.scan, ext);
+    for (auto it = added.rbegin(); it != added.rend(); ++it) Key(in, *it, true);
+    const UINT sent = SendInput(static_cast<UINT>(in.size()), in.data(), sizeof(INPUT));
+    mc::Log(L"Screenshot key: sent on (key 0x%02lX, %u inputs, after %lu ms)", g_shot.vk, sent, GetTickCount() - g_shot.at);
+}
+
+bool IsShotKey(DWORD vk, bool win, bool shift) { return vk == VK_SNAPSHOT || (vk == 'S' && win && shift); }
+
 bool IsAlt(DWORD vk) { return vk == VK_MENU || vk == VK_LMENU || vk == VK_RMENU; }
 
 LRESULT CALLBACK Proc(int code, WPARAM w, LPARAM l) {
     if (code == HC_ACTION) {
         const auto* k = reinterpret_cast<const KBDLLHOOKSTRUCT*>(l);
+        // Screenshot keys while MacClone keeps itself out of captures (Live glass): hold the key,
+        // let MacClone show itself (with the glass frozen), then send the key on. Raw input alone
+        // came too late: Snipping Tool takes its picture the moment the key goes down.
+        if (HWND st = g_shotTarget.load(); st && !(k->flags & LLKHF_INJECTED) && k->dwExtraInfo != kOurInput) {
+            const bool down = w == WM_KEYDOWN || w == WM_SYSKEYDOWN;
+            if (g_shot.on && k->vkCode == g_shot.vk) {
+                if (!down) g_shot.upSeen = true;
+                return 1; // the held key repeating, or its key-up: both follow with the replay
+            }
+            const bool win = Down(VK_LWIN) || Down(VK_RWIN), shift = Down(VK_SHIFT);
+            if (down && !g_shot.on && IsShotKey(k->vkCode, win, shift) && !IsHungAppWindow(st)) {
+                g_shot = HeldShot{};
+                g_shot.on = true;
+                g_shot.vk = k->vkCode;
+                g_shot.scan = k->scanCode;
+                g_shot.flags = k->flags;
+                g_shot.win = win;
+                g_shot.shift = shift;
+                g_shot.alt = (k->flags & LLKHF_ALTDOWN) != 0 || Down(VK_MENU);
+                g_shot.ctrl = Down(VK_CONTROL);
+                g_shot.at = GetTickCount();
+                if (win || g_shot.alt) {
+                    // A key between Win (or Alt) down and up, so letting go of it alone doesn't
+                    // open Start (or the menu of the app in front).
+                    std::vector<INPUT> in;
+                    Key(in, 0xE8, false);
+                    Key(in, 0xE8, true);
+                    SendInput(static_cast<UINT>(in.size()), in.data(), sizeof(INPUT));
+                }
+                g_timerReplay = SetTimer(nullptr, 0, kReplayLateMs, nullptr);
+                PostMessageW(st, kMsgShotKey, k->vkCode, 0);
+                return 1;
+            }
+        }
         HWND target = g_target.load();
         HWND ql = g_qlTarget.load();
         if (!(k->flags & LLKHF_INJECTED) && ql && !g_active && !IsAlt(k->vkCode)) {
@@ -131,15 +225,37 @@ bool StartThread() {
     std::atomic<bool> ok{false};
     g_thread = std::thread([ready, &ok] {
         g_threadId = GetCurrentThreadId();
+        // Keys wait for this thread, and Windows drops a hook that answers late; it sleeps
+        // between key presses, so the high priority costs nothing.
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
         MSG m;
         PeekMessageW(&m, nullptr, 0, 0, PM_NOREMOVE); // make the queue before anyone posts to it
-        HHOOK hook = SetWindowsHookExW(WH_KEYBOARD_LL, Proc, GetModuleHandleW(nullptr), 0);
-        ok = hook != nullptr;
+        g_hook = SetWindowsHookExW(WH_KEYBOARD_LL, Proc, GetModuleHandleW(nullptr), 0);
+        ok = g_hook != nullptr;
         SetEvent(ready);
-        if (!hook) return;
+        if (!g_hook) return;
+        g_timerRehook = SetTimer(nullptr, 0, kRehookMs, nullptr);
         while (GetMessageW(&m, nullptr, 0, 0) > 0) {
+            if (m.message == kThreadReplay) {
+                ReplayHeld();
+            } else if (m.message == WM_TIMER && m.hwnd == nullptr) {
+                if (m.wParam == g_timerReplay) {
+                    if (g_shot.on) mc::Log(L"Screenshot key: MacClone didn't answer in time; sent it on");
+                    ReplayHeld();
+                } else if (m.wParam == g_timerRehook && !g_active && !g_shot.on && !g_spaceHeld) {
+                    // Windows silently removes a low-level hook that was once too slow (a busy
+                    // PC); installing it again keeps Alt+Tab ours. Never in the middle of a switch.
+                    if (HHOOK fresh = SetWindowsHookExW(WH_KEYBOARD_LL, Proc, GetModuleHandleW(nullptr), 0)) {
+                        UnhookWindowsHookEx(g_hook);
+                        g_hook = fresh;
+                    }
+                }
+            }
         }
-        UnhookWindowsHookEx(hook);
+        KillTimer(nullptr, g_timerRehook);
+        ReplayHeld();
+        UnhookWindowsHookEx(g_hook);
+        g_hook = nullptr;
         g_active = false;
     });
     WaitForSingleObject(ready, 3000);
@@ -160,7 +276,7 @@ void StopThread() {
 
 // One hook serves both; it runs while either wants it.
 bool Update() {
-    if (!g_target.load() && !g_qlTarget.load()) {
+    if (!g_target.load() && !g_qlTarget.load() && !g_shotTarget.load()) {
         StopThread();
         return true;
     }
@@ -189,6 +305,18 @@ bool SetQuickLookTarget(HWND target) {
 }
 
 void SetQuickLookOpen(bool open) { g_qlOpen = open; }
+
+bool SetShotTarget(HWND target) {
+    if (g_shotTarget.load() == target) return target == nullptr || g_thread.joinable();
+    g_shotTarget = target;
+    if (Update()) return true;
+    g_shotTarget = nullptr;
+    return false;
+}
+
+void ReplayShotKey() {
+    if (g_threadId) PostThreadMessageW(g_threadId, kThreadReplay, 0, 0);
+}
 
 bool Installed() { return g_thread.joinable(); }
 void SetBlocked(bool blocked) { g_blocked = blocked; }
