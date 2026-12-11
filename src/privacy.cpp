@@ -1,4 +1,5 @@
 #include "privacy.h"
+#include "crash.h"
 
 #include <algorithm>
 #include <atomic>
@@ -132,7 +133,7 @@ void Start(HWND notify) {
     g_notify = notify;
     g_stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     HANDLE stop = g_stop;
-    g_thread = std::thread([stop] { Run(stop); });
+    g_thread = std::thread([stop] { crash::Guard("privacy", L"Camera and microphone dot", [stop] { Run(stop); }); });
 }
 
 void Stop() {

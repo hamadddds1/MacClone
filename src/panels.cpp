@@ -1,6 +1,8 @@
 #include "panels.h"
 #include "focus.h"
 
+#include "crash.h"
+
 #include "menubar.h"
 
 #include <cwctype>
@@ -108,6 +110,7 @@ void WifiGlyph(ID2D1DeviceContext* dc, const D2D1_RECT_F& r, D2D1_COLOR_F c) { G
 bool ControlCenter::Create() { return CreatePanel(L"MacClone.ControlCenter", L"MacClone Control Center"); }
 
 void ControlCenter::OnOpen() {
+    crash::Where("opening Control Center");
     page_ = kMain;
     bt_ = bt::Devices();
     bt::Refresh();
@@ -117,9 +120,13 @@ void ControlCenter::OnOpen() {
     bright_ = sys::Brightness();
     dnd_ = sys::DoNotDisturb();
     dark_ = sys::AppsDark();
-    night_ = sys::NightLight();
-    saver_ = sys::BatterySaver();
-    airplane_ = sys::AirplaneMode();
+    // Night Light, battery saver and airplane mode: the last values now, fresh ones from a
+    // worker thread a moment later (airplane mode asks a Windows service, which can be slow).
+    const sys::Quick q = sys::QuickState();
+    night_ = q.night;
+    saver_ = q.read ? q.saver : sys::BatterySaver();
+    airplane_ = q.airplane;
+    sys::ReadQuick();
 }
 
 void ControlCenter::OnStatus() {
@@ -127,6 +134,12 @@ void ControlCenter::OnStatus() {
     st_ = sys::Get();
     if (!dragVol_) vol_ = st_.volume;
     if (!dragBright_) bright_ = sys::Brightness();
+    const sys::Quick q = sys::QuickState();
+    if (q.read) {
+        night_ = q.night;
+        saver_ = q.saver;
+        airplane_ = q.airplane;
+    }
     Repaint();
 }
 
@@ -276,6 +289,7 @@ void ControlCenter::Circle(ID2D1DeviceContext* dc, int id, float cx, float cy, f
 }
 
 void ControlCenter::DrawUI(ID2D1DeviceContext* dc) {
+    crash::Where("drawing Control Center");
     DrawPanelGlass(dc);
     const D2D1_RECT_F p = Inset(PanelRect(), 12, 12);
     if (page_ == kWifi) DrawWifiPage(dc, p);
@@ -473,6 +487,7 @@ void ControlCenter::DrawMain(ID2D1DeviceContext* dc, const D2D1_RECT_F& p) {
         media::Touch();
         const D2D1_RECT_F art = D2D1::RectF(t.left + 10, t.top + 10, t.left + 10 + kMusicH - 20, t.bottom - 10);
         glass::Glass::DrawShadow(dc, art, 9, 6, th.dark ? 0.35f : 0.15f);
+        art_.Update(dc);
         mediaui::DrawArt(dc, art_, art, 9);
         const float x0 = art.right + 12;
         const float ctl = t.right - 100;
@@ -782,8 +797,10 @@ void ControlCenter::OnClick(int id) {
         Close();
         sys::OpenSettingsPage(L"ms-settings:sound");
         return;
-    case kCcNight:
-        if (night_ < 0 || !sys::SetNightLight(night_ == 0)) {
+    case kCcNight: {
+        bool ok = false;
+        if (night_ >= 0) crash::Guard("nightlight", L"Night Light switch", [&] { ok = sys::SetNightLight(night_ == 0); });
+        if (!ok) {
             Close();
             if (night_ < 0) sys::OpenSettingsPage(L"ms-settings:nightlight");
             return;
@@ -791,18 +808,20 @@ void ControlCenter::OnClick(int id) {
         night_ = night_ == 0 ? 1 : 0;
         Repaint();
         return;
+    }
     case kCcSaver:
         // Windows lets only its own settings switch battery saver.
         Close();
         sys::OpenSettingsPage(L"ms-settings:batterysaver");
         return;
     case kCcAirplane:
-        if (airplane_ < 0 || !sys::SetAirplaneMode(airplane_ == 0)) {
+        if (airplane_ < 0) {
             Close();
-            if (airplane_ < 0) sys::OpenSettingsPage(L"ms-settings:network-airplanemode");
+            sys::OpenSettingsPage(L"ms-settings:network-airplanemode");
             return;
         }
-        airplane_ = sys::AirplaneMode();
+        airplane_ = airplane_ == 0 ? 1 : 0;
+        sys::SetAirplaneModeAsync(airplane_ == 1);
         Repaint();
         return;
     case kCcSettings:

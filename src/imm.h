@@ -23,6 +23,9 @@ public:
 
 protected:
     virtual void DrawUI(ID2D1DeviceContext* dc) = 0;
+    // The part this window belongs to, for crash::Within ("controlcenter", L"Control Center").
+    virtual const char* CrashPart() const { return nullptr; }
+    virtual const wchar_t* CrashName() const { return nullptr; }
     virtual void OnClick(int /*id*/) {}
     virtual void OnRightClick(int /*id*/) {}
     virtual void OnSlide(int /*id*/, float /*t*/, bool /*done*/) {}

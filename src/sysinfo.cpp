@@ -16,6 +16,8 @@
 
 #include "sysinfo.h"
 
+#include "crash.h"
+
 #include <atomic>
 #include <bluetoothapis.h>
 #include <endpointvolume.h>
@@ -828,6 +830,69 @@ bool SetAirplaneMode(bool on) {
     }
     OpenSettingsPage(L"ms-settings:network-airplanemode");
     return false;
+}
+
+// ---- Quick settings, read off the UI thread ------------------------------------------------------
+
+namespace {
+std::mutex g_quickMu;
+Quick g_quick;
+std::atomic<bool> g_quickBusy{false};
+std::atomic<int> g_quickSet{-1}; // airplane mode to set: 1 on, 0 off, -1 nothing
+
+void QuickKick();
+
+// One read (and any airplane switch asked for) on a short-lived worker thread.
+void QuickWork() {
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    crash::Where("reading Night Light, battery saver and airplane mode");
+    Quick q;
+    {
+        std::lock_guard<std::mutex> lock(g_quickMu);
+        q = g_quick;
+    }
+    const int set = g_quickSet.exchange(-1);
+    if (set >= 0)
+        crash::Guard("airplane", L"Airplane Mode switch", [&] {
+            if (!SetAirplaneMode(set == 1)) OpenSettingsPage(L"ms-settings:network-airplanemode");
+        });
+    crash::Guard("nightlight", L"Night Light switch", [&] { q.night = NightLight(); });
+    crash::Guard("batterysaver", L"Battery Saver switch", [&] { q.saver = BatterySaver(); });
+    crash::Guard("airplane", L"Airplane Mode switch", [&] { q.airplane = AirplaneMode(); });
+    if (crash::IsOff("nightlight")) q.night = -1;
+    if (crash::IsOff("airplane")) q.airplane = -1;
+    q.read = true;
+    {
+        std::lock_guard<std::mutex> lock(g_quickMu);
+        g_quick = q;
+    }
+    crash::Where(nullptr);
+    CoUninitialize();
+    g_quickBusy = false;
+    if (g_notify) PostMessageW(g_notify, WM_MC_STATUS, 0, 0);
+    if (g_quickSet != -1) QuickKick(); // a switch asked for while this read ran
+}
+
+void QuickKick() {
+    if (g_quickBusy.exchange(true)) return;
+    std::thread(QuickWork).detach();
+}
+} // namespace
+
+Quick QuickState() {
+    std::lock_guard<std::mutex> lock(g_quickMu);
+    return g_quick;
+}
+
+void ReadQuick() { QuickKick(); }
+
+void SetAirplaneModeAsync(bool on) {
+    {
+        std::lock_guard<std::mutex> lock(g_quickMu);
+        g_quick.airplane = on ? 1 : 0; // show it at once; the read that follows corrects it
+    }
+    g_quickSet = on ? 1 : 0;
+    QuickKick();
 }
 
 } // namespace sys

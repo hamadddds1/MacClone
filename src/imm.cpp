@@ -1,4 +1,5 @@
 #include "imm.h"
+#include "crash.h"
 
 #include <windowsx.h>
 
@@ -9,6 +10,7 @@ const float kSliderKey = 1e6f;
 }
 
 LRESULT ImmSurface::Handle(UINT m, WPARAM w, LPARAM l) {
+    crash::Within within(CrashPart(), CrashName());
     switch (m) {
     case WM_NCHITTEST: {
         // The shadow around a panel is part of the window (so Windows doesn't cut it off) but not
@@ -199,6 +201,7 @@ void ImmSurface::Tick(double now, float dt) {
 }
 
 void ImmSurface::Draw(ID2D1DeviceContext* dc) {
+    crash::Within within(CrashPart(), CrashName());
     // Cleared here, not in Tick: the layered path asks Animating() between Tick and Draw, and
     // must see that the last frame was still moving.
     animActive_ = false;

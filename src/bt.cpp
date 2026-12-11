@@ -5,6 +5,7 @@
 // and the Bluetooth audio driver accepts two one-shot requests (connect again, disconnect) through
 // the driver's KS property set, the same switch Windows' own Bluetooth settings use.
 #include "bt.h"
+#include "crash.h"
 
 #include <bluetoothapis.h>
 #include <devicetopology.h>
@@ -312,7 +313,7 @@ void Worker() {
             std::lock_guard<std::mutex> lock(g_mu);
             g_wake = false;
         }
-        if (!g_stop) ReadAll();
+        if (!g_stop) crash::Guard("bluetooth", L"Bluetooth and sound output list", ReadAll);
     }
     if (en) en->UnregisterEndpointNotificationCallback(watch);
     watch->Release();

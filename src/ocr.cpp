@@ -1,4 +1,5 @@
 #include "ocr.h"
+#include "crash.h"
 
 #include "winrt.h"
 
@@ -256,7 +257,9 @@ Result Read(const IconPixels& src) {
 void ReadAsync(IconPixels img, HWND notify, UINT msg, int tag) {
     std::thread([img = std::move(img), notify, msg, tag]() {
         if (rt::Load()) rt::Get().RoInitialize(1); // multithreaded apartment
-        Result* r = new Result(Read(img));
+        Result* r = new Result();
+        if (!crash::Guard("livetext", L"Live Text", [&] { *r = Read(img); }) && r->error.empty())
+            r->error = L"Live Text hit an error on this PC, so MacClone turned it off.";
         r->tag = tag;
         if (!IsWindow(notify) || !PostMessageW(notify, msg, 0, reinterpret_cast<LPARAM>(r))) delete r;
     }).detach();

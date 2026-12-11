@@ -469,9 +469,21 @@ bool App::Init(const std::wstring& cmd) {
     CheckFullscreen();
     UpdateGlassInterest();
 
-    if (HasArg(cmd, L"--recovered"))
-        Notify(mc::T(L"MacClone jalan lagi", L"MacClone is back"),
-               mc::T(L"Tadi sempat berhenti, taskbar sudah dijaga.", L"It stopped for a moment; the taskbar was kept safe."));
+    {
+        // Read the last crash note once, whether or not the watchdog said so (and so count the
+        // crash for its part).
+        const crash::Last last = crash::TakeLast();
+        if (HasArg(cmd, L"--recovered")) {
+            std::wstring body = mc::T(L"Tadi sempat berhenti, taskbar sudah dijaga.", L"It stopped for a moment; the taskbar was kept safe.");
+            if (last.found && last.turnedOff && !last.partName.empty())
+                body = last.partName +
+                       mc::T(L" crash dua kali, jadi dimatikan. Settings > About menyalakannya lagi.",
+                             L" crashed twice, so it is off now. Settings > About turns it back on.");
+            else if (last.found && !last.where.empty())
+                body = mc::T(L"Berhenti saat ", L"It stopped while ") + last.where + mc::T(L". Detailnya ada di log.", L". Details are in the log.");
+            Notify(mc::T(L"MacClone jalan lagi", L"MacClone is back"), body);
+        }
+    }
     if (!cfg_.firstRunDone && !HasArg(cmd, L"--bench") && !HasArg(cmd, L"--idle-test")) ShowIntro();
     if (HasArg(cmd, L"--settings")) OpenSettings();
 
@@ -988,6 +1000,13 @@ void App::CloseTransientPanels(Surface* except) {
 
 void App::ToggleControlCenter() {
     if (!cc_) return;
+    if (crash::IsOff("controlcenter")) {
+        Notify(mc::T(L"Control Center mati", L"Control Center is off"),
+               mc::T(L"Dua kali crash, jadi MacClone mematikannya. Settings > About > Turn parts back on menyalakannya lagi.",
+                     L"It crashed twice, so MacClone turned it off. Settings > About > Turn parts back on brings it back."));
+        return;
+    }
+    crash::Within within("controlcenter", L"Control Center");
     if (cc_->IsOpen()) {
         cc_->Close();
         return;
@@ -1226,6 +1245,23 @@ void App::SelfTestStep() {
     switch (t.step++) {
     case 0: {
         media::Refresh(); // start the media session reader now, so step 12 can report on it
+        // 0. Crash guard: a crash inside a guarded part is survived, logged and that part turned off;
+        //    crash reports can name MacClone's own functions.
+        t.Check(crash::TestGuard(), L"crash guard: a crash inside a guarded part is survived and the part turned off");
+        {
+            const std::wstring fn = crash::SymbolFor(reinterpret_cast<const void*>(&crash::TestGuard));
+            t.Check(fn.find(L"TestGuard") != std::wstring::npos, L"crash report: names MacClone's own functions (" + fn + L")");
+            bool survived = false;
+            std::thread([&survived] {
+                survived = !crash::Guard("selftest-thread", L"Self-test thread", [] {
+                    volatile int* p = reinterpret_cast<int*>(16);
+                    *p = 2;
+                });
+            }).join();
+            const bool off = crash::IsOff("selftest-thread");
+            crash::ResetOff();
+            t.Check(survived && off && !crash::IsOff("selftest-thread"), L"crash guard: works on a worker thread too, and Turn parts back on clears it");
+        }
         // 1. Toast payloads as apps send them.
         auto texts = notify::ToastTexts(
             "<toast launch=\"x\"><visual><binding template=\"ToastGeneric\"><text>Rina</text>"
@@ -3525,6 +3561,13 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
             for (Surface* s : Gfx::Get().Surfaces())
                 if (dynamic_cast<GlassSource*>(s) || s->Visible()) s->Invalidate();
         if (rawKeys_ && glass::Glass::Get().Mode() != glass::kLive) UpdateCaptureVisibility(); // live fell back
+        return 0;
+    case WM_MC_TURNEDOFF:
+        for (const std::wstring& name : crash::TakeNewlyOff())
+            if (!g_test.on)
+                Notify(name + mc::T(L" dimatikan", L" turned off"),
+                       mc::T(L"Bagian ini error di PC ini; MacClone tetap jalan. Settings > About menyalakannya lagi.",
+                             L"It hit an error on this PC; MacClone kept running. Settings > About turns it back on."));
         return 0;
     case WM_MC_STATUS:
         if (bar_) bar_->OnStatus();

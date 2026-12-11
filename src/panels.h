@@ -51,6 +51,8 @@ public:
 protected:
     float PanelW() const override { return 320.0f; }
     float PanelH() override;
+    const char* CrashPart() const override { return "controlcenter"; }
+    const wchar_t* CrashName() const override { return L"Control Center"; }
     void OnOpen() override;
     void DrawUI(ID2D1DeviceContext* dc) override;
     void OnClick(int id) override;

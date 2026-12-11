@@ -108,4 +108,17 @@ int BatterySaver();
 int AirplaneMode();
 bool SetAirplaneMode(bool on);
 
+// Night Light, battery saver and airplane mode as last read (-1 unknown or not available).
+// Control Center shows these at once and asks for a fresh read with ReadQuick(), which runs on a
+// worker thread, each reader inside crash::Guard (airplane mode uses an undocumented part of
+// Windows), and posts WM_MC_STATUS when done.
+struct Quick {
+    int night = -1, saver = -1, airplane = -1;
+    bool read = false; // read at least once
+};
+Quick QuickState();
+void ReadQuick();
+// Turns airplane mode on or off on the worker thread; the new state follows by WM_MC_STATUS.
+void SetAirplaneModeAsync(bool on);
+
 } // namespace sys

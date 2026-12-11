@@ -1,4 +1,5 @@
 #include "media.h"
+#include "crash.h"
 
 #include "sysinfo.h"
 
@@ -404,8 +405,10 @@ void StartReader() {
     if (g_readerStarted) return;
     g_readerStarted = true;
     std::thread([] {
-        Reader r;
-        r.Run();
+        crash::Guard("media", L"Now Playing music info", [] {
+            Reader r;
+            r.Run();
+        });
     }).detach();
 }
 
@@ -720,7 +723,7 @@ void Listen(bool on) {
         g_listeners = std::max(0, g_listeners + (on ? 1 : -1));
         if (!g_vstarted && on) {
             g_vstarted = true;
-            std::thread(ListenLoop).detach();
+            std::thread([] { crash::Guard("visualizer", L"Music audio bars", ListenLoop); }).detach();
         }
     }
     g_vcv.notify_all();

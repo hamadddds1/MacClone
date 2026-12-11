@@ -1,4 +1,5 @@
 #include "settings.h"
+#include "crash.h"
 #include "wall.h"
 
 #include "tray.h"
@@ -1411,6 +1412,20 @@ void SettingsWindow::PageAbout(ID2D1DeviceContext* dc) {
     }
     if (ButtonRow(dc, kIdW + 11, mc::T(L"Folder pengaturan dan log", L"Settings and logs folder"), mc::T(L"Buka", L"Open")))
         apps::OpenAsync(mc::DataDir());
+    {
+        const std::vector<std::wstring> off = crash::OffNames();
+        if (!off.empty()) {
+            std::wstring list;
+            for (const std::wstring& n : off) list += (list.empty() ? L"" : L", ") + n;
+            if (ButtonRow(dc, kIdW + 12, mc::T(L"Dimatikan setelah error: ", L"Turned off after an error: ") + list,
+                          mc::T(L"Nyalakan lagi", L"Turn parts back on"), true)) {
+                crash::ResetOff();
+                App::Get().Notify(mc::T(L"Dinyalakan lagi", L"Turned back on"),
+                                  mc::T(L"Kalau error lagi, MacClone mematikannya lagi tanpa ikut berhenti.",
+                                        L"If one crashes again, MacClone turns it off again and keeps running."));
+            }
+        }
+    }
     Note(dc, mc::T(L"Untuk menghapus MacClone: Pengaturan Windows > Aplikasi > MacClone > Copot, atau jalankan Uninstall.exe di folder instalnya.",
                    L"To remove MacClone: Windows Settings > Apps > MacClone > Uninstall, or run Uninstall.exe in its install folder."));
 }
