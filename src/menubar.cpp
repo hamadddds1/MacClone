@@ -1,4 +1,5 @@
 #include "menubar.h"
+#include "tile.h"
 
 #include "media.h"
 #include "bt.h"
@@ -677,8 +678,28 @@ std::vector<MenuItem> MenuBar::GenericMenu(int which) {
             if (!target) return;
             ShowWindowAsync(target, IsZoomed(target) ? SW_RESTORE : SW_MAXIMIZE);
         }));
-        m.push_back(MenuItem::Act(mc::T(L"Isi Layar Kiri", L"Tile Left"), key({VK_LWIN, VK_LEFT}), L"Win+←"));
-        m.push_back(MenuItem::Act(mc::T(L"Isi Layar Kanan", L"Tile Right"), key({VK_LWIN, VK_RIGHT}), L"Win+→"));
+        // Tiling, like the Mac's: Fill and Center, the rest under Move & Resize.
+        auto tileTo = [target](tile::Where w) { return [target, w] { tile::Apply(target, w); }; };
+        const bool keys = App::Get().Cfg().tileKeys;
+        m.push_back(MenuItem::Act(mc::T(L"Isi Layar", L"Fill"), tileTo(tile::Where::Fill), keys ? L"Ctrl+Alt+Enter" : L""));
+        m.push_back(MenuItem::Act(mc::T(L"Tengahkan", L"Center"), tileTo(tile::Where::Center)));
+        {
+            MenuItem mr = MenuItem::Act(mc::T(L"Pindah & Ubah Ukuran", L"Move & Resize"), nullptr);
+            mr.sub.push_back(MenuItem::Header(mc::T(L"Setengah", L"Halves")));
+            mr.sub.push_back(MenuItem::Act(mc::T(L"Kiri", L"Left"), tileTo(tile::Where::Left), keys ? L"Ctrl+Alt+←" : L""));
+            mr.sub.push_back(MenuItem::Act(mc::T(L"Kanan", L"Right"), tileTo(tile::Where::Right), keys ? L"Ctrl+Alt+→" : L""));
+            mr.sub.push_back(MenuItem::Act(mc::T(L"Atas", L"Top"), tileTo(tile::Where::Top)));
+            mr.sub.push_back(MenuItem::Act(mc::T(L"Bawah", L"Bottom"), tileTo(tile::Where::Bottom)));
+            mr.sub.push_back(MenuItem::Header(mc::T(L"Seperempat", L"Quarters")));
+            mr.sub.push_back(MenuItem::Act(mc::T(L"Kiri Atas", L"Top Left"), tileTo(tile::Where::TopLeft)));
+            mr.sub.push_back(MenuItem::Act(mc::T(L"Kanan Atas", L"Top Right"), tileTo(tile::Where::TopRight)));
+            mr.sub.push_back(MenuItem::Act(mc::T(L"Kiri Bawah", L"Bottom Left"), tileTo(tile::Where::BottomLeft)));
+            mr.sub.push_back(MenuItem::Act(mc::T(L"Kanan Bawah", L"Bottom Right"), tileTo(tile::Where::BottomRight)));
+            mr.sub.push_back(MenuItem::Sep());
+            mr.sub.push_back(MenuItem::Act(mc::T(L"Kembali ke Ukuran Sebelumnya", L"Return to Previous Size"), tileTo(tile::Where::Restore),
+                                           keys ? L"Ctrl+Alt+↓" : L""));
+            m.push_back(mr);
+        }
         // The app's windows.
         if (target) {
             const std::wstring key0 = apps::DescribeWindow(target).key;
@@ -703,8 +724,12 @@ std::vector<MenuItem> MenuBar::GenericMenu(int which) {
         m.push_back(MenuItem::Sep());
         m.push_back(MenuItem::Act(mc::T(L"Pintasan Keyboard MacClone", L"MacClone Keyboard Shortcuts"), [] {
             App::Get().ShowAlert(mc::T(L"Pintasan MacClone", L"MacClone shortcuts"),
-                                 mc::T(L"Alt+Spasi: cari app dan file\nCtrl+Alt+Shift+M: berhenti darurat, taskbar Windows langsung balik",
-                                       L"Alt+Space: search apps and files\nCtrl+Alt+Shift+M: emergency stop, the Windows taskbar comes back"),
+                                 mc::T(L"Alt+Spasi: cari app dan file\nAlt+Tab: pindah app\nCtrl+Alt+↑: Mission Control\n"
+                                       L"Spasi di File Explorer: Quick Look\nCtrl+Alt+← →: jendela setengah layar\nCtrl+Alt+Enter: isi layar\n"
+                                       L"Ctrl+Alt+↓: ukuran sebelumnya\nCtrl+Alt+Shift+M: berhenti darurat, taskbar Windows langsung balik",
+                                       L"Alt+Space: search apps and files\nAlt+Tab: switch apps\nCtrl+Alt+↑: Mission Control\n"
+                                       L"Space in File Explorer: Quick Look\nCtrl+Alt+← →: window on half the screen\nCtrl+Alt+Enter: fill the screen\n"
+                                       L"Ctrl+Alt+↓: previous size\nCtrl+Alt+Shift+M: emergency stop, the Windows taskbar comes back"),
                                  {L"OK"}, nullptr);
         }));
         break;

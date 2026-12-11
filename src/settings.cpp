@@ -1096,6 +1096,10 @@ void SettingsWindow::PageLauncher(ID2D1DeviceContext* dc) {
     ToggleRow(dc, kIdW + 26, L"Quick Look",
               mc::T(L"Pilih file di File Explorer lalu tekan Spasi untuk lihat isinya", L"Select a file in File Explorer and press Space to see it"),
               c.quickLook);
+    ToggleRow(dc, kIdW + 28, mc::T(L"Pintasan atur jendela", L"Window tiling shortcuts"),
+              mc::T(L"Ctrl+Alt+← →: setengah layar, Ctrl+Alt+Enter: penuh, Ctrl+Alt+↓: ukuran sebelumnya",
+                    L"Ctrl+Alt+← →: half the screen, Ctrl+Alt+Enter: fill, Ctrl+Alt+↓: previous size"),
+              c.tileKeys);
     ToggleRow(dc, kIdW + 27, L"Stage Manager",
               mc::T(L"Satu app di tengah, app lain jadi gambar kecil di kiri. Bisa juga dari Control Center",
                     L"One app in the middle, the others as small pictures on the left. Also in Control Center"),

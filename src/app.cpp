@@ -27,6 +27,7 @@
 #include "quicklook.h"
 #include "stage.h"
 #include "widgets.h"
+#include "tile.h"
 
 #include <dbt.h>
 #include <psapi.h>
@@ -45,6 +46,7 @@ namespace {
 const wchar_t kShellClass[] = L"MacClone.Shell";
 const int kHotkeyLauncher = 1;
 const int kHotkeyMission = 2;
+const int kHotkeyTile0 = 10; // left, right, fill, back: 10..13
 const UINT_PTR kTimerPeek = 1, kTimerBench = 2, kTimerIdleTest = 3, kTimerStartBench = 4, kTimerSnapshot = 6, kTimerSelfTest = 7;
 // After a screenshot key: how long captures see MacClone, then how long until the live glass
 // takes a new picture (so it never blurs a picture of MacClone itself).
@@ -464,7 +466,8 @@ bool App::Init(const std::wstring& cmd) {
 void App::Shutdown() {
     if (hwnd_) {
         UnregisterHotKey(hwnd_, kHotkeyLauncher);
-        UnregisterHotKey(hwnd_, kHotkeyMission);
+        for (int i = 0; i < 4; ++i) UnregisterHotKey(hwnd_, kHotkeyTile0 + i);
+    UnregisterHotKey(hwnd_, kHotkeyMission);
         DeregisterShellHookWindow(hwnd_);
     }
     if (fgHook_) UnhookWinEvent(fgHook_);
@@ -1297,6 +1300,37 @@ void App::SelfTestStep() {
             t.Check(hid && back && tray::Items().empty(), L"tray: icons hide, come back and go away when their app says");
             t.Check(!taskbar::IsTaskbarWindow(nullptr) && taskbar::ExplorerTray() != hwnd_, L"tray: MacClone never mistakes itself for the taskbar");
         }
+        // 28. Window tiling: halves, quarters and fill leave an even margin; Center keeps the size;
+        //     a window tiled and then sent back gets its own size again.
+        {
+            const RECT work = {0, 30, 1920, 1030};
+            const RECT cur = {100, 100, 900, 700};
+            const RECT l = tile::Target(tile::Where::Left, work, cur, 8), r = tile::Target(tile::Where::Right, work, cur, 8);
+            const RECT f = tile::Target(tile::Where::Fill, work, cur, 8), c = tile::Target(tile::Where::Center, work, cur, 8);
+            const RECT tl = tile::Target(tile::Where::TopLeft, work, cur, 8), br = tile::Target(tile::Where::BottomRight, work, cur, 8);
+            const bool math = l.left == 8 && l.top == 38 && l.bottom == 1022 && r.right == 1912 && r.left - l.right == 8 &&
+                              f.left == 8 && f.right == 1912 && f.top == 38 && f.bottom == 1022 && c.right - c.left == 800 &&
+                              c.bottom - c.top == 600 && c.left == 560 && c.top == 230 && tl.bottom == br.top - 8 && br.right == 1912 &&
+                              br.bottom == 1022;
+            t.Check(math, L"Tiling: halves, quarters, fill and center land where they should, 8 px apart");
+            HWND w = CreateWindowExW(0, L"STATIC", L"Tile test", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 300, 200, 640, 420, nullptr, nullptr,
+                                     GetModuleHandleW(nullptr), nullptr);
+            RECT before = {}, tiled = {}, back = {};
+            GetWindowRect(w, &before);
+            // MacClone's own windows are never moved, so this one is borrowed for a moment.
+            tile::AllowOwnForTest(true);
+            const bool a = tile::Apply(w, tile::Where::Left);
+            GetWindowRect(w, &tiled);
+            const RECT area = tile::WorkArea(w);
+            const bool b = tile::Apply(w, tile::Where::Restore);
+            GetWindowRect(w, &back);
+            tile::AllowOwnForTest(false);
+            DestroyWindow(w);
+            const bool moved = a && tiled.top <= area.top + 40 && tiled.left <= area.left + 40 &&
+                               (tiled.right - tiled.left) < (area.right - area.left) * 0.6;
+            const bool restored = b && EqualRect(&before, &back);
+            t.Check(moved && restored, L"Tiling: a window moves to the left half and back to its own size");
+        }
         // 27. Desktop widgets: the grid and the month pages are right, and all four show.
         {
             const auto g = widgets::Grid(4, 2, 10, 20, 100, 8);
@@ -2001,6 +2035,12 @@ void App::RegisterHotkeys() {
         if (!RegisterHotKey(hwnd_, kHotkeyMission, mods[cfg_.missionHotkey] | MOD_NOREPEAT, keys[cfg_.missionHotkey]))
             mc::Log(L"Mission Control shortcut is taken by another app");
     }
+    const UINT tileKeys[4] = {VK_LEFT, VK_RIGHT, VK_RETURN, VK_DOWN};
+    for (int i = 0; i < 4; ++i) {
+        UnregisterHotKey(hwnd_, kHotkeyTile0 + i);
+        if (cfg_.tileKeys && !RegisterHotKey(hwnd_, kHotkeyTile0 + i, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, tileKeys[i]))
+            mc::Log(L"A window tiling shortcut is taken by another app");
+    }
 }
 
 void App::SetStageManager(bool on) {
@@ -2261,6 +2301,12 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
     case WM_HOTKEY:
         if (w == kHotkeyLauncher) ToggleLauncher(false);
         else if (w == kHotkeyMission && !game_) ToggleMission();
+        else if (w >= static_cast<WPARAM>(kHotkeyTile0) && w < static_cast<WPARAM>(kHotkeyTile0 + 4) && !game_) {
+            const tile::Where where[4] = {tile::Where::Left, tile::Where::Right, tile::Where::Fill, tile::Where::Restore};
+            HWND fg = GetForegroundWindow();
+            if (!fg || apps::IsOwnWindow(fg)) fg = lastApp_;
+            tile::Apply(fg, where[w - kHotkeyTile0]);
+        }
         return 0;
     case WM_INPUT:
         OnRawInput(l);
