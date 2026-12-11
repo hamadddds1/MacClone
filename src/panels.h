@@ -1,6 +1,7 @@
 // The panels that hang under the menu bar: Control Center and the calendar with notifications.
 #pragma once
 #include "app.h"
+#include "bt.h"
 #include "player.h"
 #include "sysinfo.h"
 
@@ -35,6 +36,12 @@ public:
     void OnStatus();
     void OnNetworks();
     void OnMedia() { if (IsOpen()) Repaint(); }
+    // Bluetooth devices changed (WM_MC_BT).
+    void OnBluetooth();
+    // Snapshots and the self-test: 1 Wi-Fi, 2 Bluetooth.
+    void OpenPageForTest(int page);
+    int PageForTest() const { return page_; }
+    size_t BtRowsForTest() const { return bt_.size(); }
 
 protected:
     float PanelW() const override { return 320.0f; }
@@ -44,16 +51,20 @@ protected:
     void OnClick(int id) override;
     void OnSlide(int id, float t, bool done) override;
     void OnWheel(float notches) override;
-    bool ExtraAnimating() override { return IsOpen() && !wifiPage_ && playing_; }
+    bool ExtraAnimating() override;
 
 private:
     void DrawMain(ID2D1DeviceContext* dc, const D2D1_RECT_F& p);
     void DrawWifiPage(ID2D1DeviceContext* dc, const D2D1_RECT_F& p);
+    void DrawBtPage(ID2D1DeviceContext* dc, const D2D1_RECT_F& p);
+    void PageHeader(ID2D1DeviceContext* dc, const D2D1_RECT_F& p, const wchar_t* title);
     void Tile(ID2D1DeviceContext* dc, const D2D1_RECT_F& r);
     void Circle(ID2D1DeviceContext* dc, int id, float cx, float cy, float d, bool on,
                 void (*glyph)(ID2D1DeviceContext*, const D2D1_RECT_F&, D2D1_COLOR_F), bool enabled = true);
 
-    bool wifiPage_ = false;
+    enum Page { kMain, kWifi, kBt };
+    int page_ = kMain;
+    std::vector<bt::Device> bt_;
     bool scanning_ = false;
     std::vector<sys::Network> nets_;
     sys::Status st_;

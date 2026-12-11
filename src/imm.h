@@ -48,6 +48,8 @@ protected:
     // Eases a value toward target (rate per second). Keys are free-form.
     float Anim(int key, float target, float rate = 16.0f);
     void SetAnim(int key, float value) { anim_[key] = value; }
+    // Puts a spring at a value at rest (it moves from there to the next target it gets).
+    void SetSpring(int key, float value) { springs_[key] = SpringState{value, 0}; }
     // A spring toward target: starts gently, moves fast in the middle and settles without a jump.
     // omega sets the speed (higher is faster), zeta the bounce (1 = none, below 1 = a little).
     float Spring(int key, float target, float omega = 24.0f, float zeta = 1.0f);

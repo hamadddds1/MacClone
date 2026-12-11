@@ -82,7 +82,9 @@ enum : int {
     kCcDisplayMore = 18,
     kCcSoundMore = 19,
     kCcPlayer = 20,
+    kCcBtSettings = 21,
     kCcNet0 = 100,
+    kCcBt0 = 200,
 };
 
 void VolumeGlyph(ID2D1DeviceContext* dc, const D2D1_RECT_F& r, D2D1_COLOR_F c) { GVolume(dc, r, c, 1.0f, false); }
@@ -92,7 +94,9 @@ void WifiGlyph(ID2D1DeviceContext* dc, const D2D1_RECT_F& r, D2D1_COLOR_F c) { G
 bool ControlCenter::Create() { return CreatePanel(L"MacClone.ControlCenter", L"MacClone Control Center"); }
 
 void ControlCenter::OnOpen() {
-    wifiPage_ = false;
+    page_ = kMain;
+    bt_ = bt::Devices();
+    bt::Refresh();
     media::Refresh();
     st_ = sys::Get();
     vol_ = st_.volume;
@@ -112,11 +116,35 @@ void ControlCenter::OnStatus() {
 void ControlCenter::OnNetworks() {
     scanning_ = false;
     nets_ = sys::Networks();
-    if (IsOpen() && wifiPage_) Resize();
+    if (IsOpen() && page_ == kWifi) Resize();
+}
+
+void ControlCenter::OnBluetooth() {
+    const size_t before = bt_.size();
+    bt_ = bt::Devices();
+    if (!IsOpen()) return;
+    if (page_ == kBt && before != bt_.size()) Resize();
+    else Repaint();
+}
+
+void ControlCenter::OpenPageForTest(int page) {
+    page_ = page;
+    bt_ = bt::Devices();
+    Resize();
+}
+
+bool ControlCenter::ExtraAnimating() {
+    if (!IsOpen()) return false;
+    if (page_ == kBt) return std::any_of(bt_.begin(), bt_.end(), [](const bt::Device& d) { return d.busy; });
+    return page_ == kMain && playing_;
 }
 
 float ControlCenter::PanelH() {
-    if (wifiPage_) {
+    if (page_ == kBt) {
+        const size_t n = std::min<size_t>(bt_.size(), 8);
+        return 12 + 34 + 8 + (n ? n * 40.0f : 52.0f) + 8 + 36 + 8;
+    }
+    if (page_ == kWifi) {
         const size_t n = std::min<size_t>(nets_.size(), 9);
         return 12 + 34 + 8 + (n ? n * 32.0f : 40.0f) + 8 + 36 + 8;
     }
@@ -152,7 +180,8 @@ void ControlCenter::Circle(ID2D1DeviceContext* dc, int id, float cx, float cy, f
 void ControlCenter::DrawUI(ID2D1DeviceContext* dc) {
     DrawPanelGlass(dc);
     const D2D1_RECT_F p = Inset(PanelRect(), 12, 12);
-    if (wifiPage_) DrawWifiPage(dc, p);
+    if (page_ == kWifi) DrawWifiPage(dc, p);
+    else if (page_ == kBt) DrawBtPage(dc, p);
     else DrawMain(dc, p);
 }
 
@@ -178,13 +207,23 @@ void ControlCenter::DrawMain(ID2D1DeviceContext* dc, const D2D1_RECT_F& p) {
                                : !st_.wifiOn    ? mc::T(L"Mati", L"Off")
                                : st_.wifiConnected ? st_.ssid
                                                    : mc::T(L"Tidak terhubung", L"Not connected");
+        // Bluetooth shows the device that is connected, like the Mac ("AirPods Pro").
         std::wstring btSub = st_.bluetooth < 0 ? mc::T(L"Tidak ada", L"Not available")
                              : st_.bluetooth > 0 ? mc::T(L"Nyala", L"On")
                                                  : mc::T(L"Mati", L"Off");
+        {
+            int on = 0;
+            for (const auto& d : bt_)
+                if (d.connected) {
+                    if (!on) btSub = d.name;
+                    ++on;
+                }
+            if (on > 1) btSub += L" +" + std::to_wstring(on - 1);
+        }
         std::wstring netSub = st_.ethernet ? mc::T(L"Kabel terhubung", L"Cable connected") : mc::T(L"Pengaturan", L"Settings");
         Line lines[3] = {
             {kCcWifi, kCcWifiMore, L"Wi-Fi", wifiSub, st_.wifiOn, st_.wifiAdapter, WifiGlyph},
-            {kCcBt, kCcBtMore, L"Bluetooth", btSub, st_.bluetooth > 0, true, GBluetooth},
+            {kCcBt, kCcBtMore, L"Bluetooth", btSub, st_.bluetooth > 0 || std::any_of(bt_.begin(), bt_.end(), [](const bt::Device& d) { return d.connected; }), true, GBluetooth},
             {kCcNet, kCcNet, mc::T(L"Jaringan", L"Network"), netSub, st_.ethernet, true, GGlobe},
         };
         for (int i = 0; i < 3; ++i) {
@@ -323,17 +362,66 @@ void ControlCenter::DrawMain(ID2D1DeviceContext* dc, const D2D1_RECT_F& p) {
     }
 }
 
+void ControlCenter::PageHeader(ID2D1DeviceContext* dc, const D2D1_RECT_F& p, const wchar_t* title) {
+    const auto& th = Th();
+    const D2D1_RECT_F back = D2D1::RectF(p.left, p.top, p.left + 30, p.top + 30);
+    HitArea(kCcBack, back);
+    if (Hover(kCcBack)) FillCircle(dc, back.left + 15, back.top + 15, 14, th.hover);
+    GChevron(dc, Inset(back, 9, 8), th.text, 2);
+    Text(dc, title, D2D1::RectF(p.left + 36, p.top, p.right - 60, p.top + 30), 15.0f, th.text, ui::kLeft, DWRITE_FONT_WEIGHT_BOLD);
+}
+
+void ControlCenter::DrawBtPage(ID2D1DeviceContext* dc, const D2D1_RECT_F& p) {
+    const auto& th = Th();
+    float y = p.top;
+    PageHeader(dc, p, L"Bluetooth");
+    y += 34 + 8;
+    dc->FillRectangle(D2D1::RectF(p.left, y - 5, p.right, y - 4.5f), Gfx::Get().Brush(th.separator));
+    if (bt_.empty()) {
+        Text(dc, st_.bluetooth < 0 ? mc::T(L"Bluetooth tidak tersedia di PC ini", L"This PC has no Bluetooth")
+                                   : mc::T(L"Belum ada perangkat yang dipasangkan", L"No paired devices yet"),
+             D2D1::RectF(p.left, y, p.right, y + 52), 12.5f, th.text2, ui::kCenter);
+        y += 52;
+    } else {
+        const float now = static_cast<float>(FrameTime());
+        const size_t n = std::min<size_t>(bt_.size(), 8);
+        for (size_t i = 0; i < n; ++i) {
+            const bt::Device& d = bt_[i];
+            const D2D1_RECT_F r = D2D1::RectF(p.left, y, p.right, y + 38);
+            Row(dc, kCcBt0 + static_cast<int>(i), r, 8);
+            const float cx = r.left + 19, cy = (r.top + r.bottom) / 2;
+            // The circle fills with the accent as the device connects.
+            const float on = mc::Clamp(Spring(kCcBt0 + 5000 + static_cast<int>(i), d.connected ? 1.0f : 0.0f, 18.0f), 0, 1);
+            const D2D1_COLOR_F off = th.dark ? Rgba(255, 255, 255, 0.14f) : Rgba(0, 0, 0, 0.08f);
+            D2D1_COLOR_F fill = off;
+            fill.r = mc::Lerp(off.r, th.accent.r, on);
+            fill.g = mc::Lerp(off.g, th.accent.g, on);
+            fill.b = mc::Lerp(off.b, th.accent.b, on);
+            fill.a = mc::Lerp(off.a, 1.0f, on);
+            FillCircle(dc, cx, cy, 14, fill);
+            GDeviceKind(dc, D2D1::RectF(cx - 8, cy - 8, cx + 8, cy + 8), on > 0.5f ? th.onAccent : th.text, static_cast<int>(d.kind));
+            if (d.busy) ArcStroke(dc, cx, cy, 17, -now * 360.0f, -now * 360.0f + 250.0f, th.accent, 2.0f);
+            std::wstring sub = d.busy ? (d.connected ? mc::T(L"Memutuskan…", L"Disconnecting…") : mc::T(L"Menghubungkan…", L"Connecting…"))
+                               : d.connected ? mc::T(L"Terhubung", L"Connected")
+                                             : bt::KindName(d.kind);
+            if (!d.busy && d.connected && d.battery >= 0) sub += L" · " + std::to_wstring(d.battery) + L"%";
+            Text(dc, d.name, D2D1::RectF(r.left + 42, r.top + 3, r.right - 8, r.top + 20), 13.0f, th.text, ui::kLeft,
+                 d.connected ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL);
+            Text(dc, sub, D2D1::RectF(r.left + 42, r.top + 19, r.right - 8, r.bottom - 2), 11.0f, th.text2);
+            y += 40;
+        }
+    }
+    y += 8;
+    const D2D1_RECT_F r = D2D1::RectF(p.left, y, p.right, y + 30);
+    Row(dc, kCcBtSettings, r, 8);
+    Text(dc, mc::T(L"Pengaturan Bluetooth…", L"Bluetooth Settings…"), Inset(r, 10, 0), 12.5f, th.text);
+}
+
 void ControlCenter::DrawWifiPage(ID2D1DeviceContext* dc, const D2D1_RECT_F& p) {
     const auto& th = Th();
     float y = p.top;
-    {
-        const D2D1_RECT_F back = D2D1::RectF(p.left, y, p.left + 30, y + 30);
-        HitArea(kCcBack, back);
-        if (Hover(kCcBack)) FillCircle(dc, back.left + 15, back.top + 15, 14, th.hover);
-        GChevron(dc, Inset(back, 9, 8), th.text, 2);
-        Text(dc, L"Wi-Fi", D2D1::RectF(p.left + 36, y, p.right - 60, y + 30), 15.0f, th.text, ui::kLeft, DWRITE_FONT_WEIGHT_BOLD);
-        Toggle(dc, kCcWifiToggle, D2D1::RectF(p.right - 42, y + 6, p.right, y + 24), st_.wifiOn);
-    }
+    PageHeader(dc, p, L"Wi-Fi");
+    Toggle(dc, kCcWifiToggle, D2D1::RectF(p.right - 42, y + 6, p.right, y + 24), st_.wifiOn);
     y += 34 + 8;
     dc->FillRectangle(D2D1::RectF(p.left, y - 5, p.right, y - 4.5f), Gfx::Get().Brush(th.separator));
     if (!st_.wifiOn) {
@@ -385,7 +473,7 @@ void ControlCenter::OnClick(int id) {
             sys::ScanWifi();
         } else nets_.clear();
         sys::Refresh();
-        if (wifiPage_) Resize();
+        if (page_ == kWifi) Resize();
         return;
     case kCcWifiMore:
         if (!st_.wifiAdapter) {
@@ -393,14 +481,14 @@ void ControlCenter::OnClick(int id) {
             sys::OpenSettingsPage(L"ms-settings:network");
             return;
         }
-        wifiPage_ = true;
+        page_ = kWifi;
         nets_ = sys::Networks();
         scanning_ = true;
         sys::ScanWifi();
         Resize();
         return;
     case kCcBack:
-        wifiPage_ = false;
+        page_ = kMain;
         Resize();
         return;
     case kCcWifiSettings:
@@ -408,9 +496,19 @@ void ControlCenter::OnClick(int id) {
         sys::OpenSettingsPage(L"ms-settings:network-wifi");
         return;
     case kCcBt:
-    case kCcBtMore:
         // Windows has no public switch for the Bluetooth radio that works without extra
-        // runtime pieces, so this opens its settings page.
+        // runtime pieces, so the round button opens its settings page.
+        Close();
+        sys::OpenSettingsPage(L"ms-settings:bluetooth");
+        return;
+    case kCcBtMore:
+        // The row opens the device list, like the Mac.
+        page_ = kBt;
+        bt_ = bt::Devices();
+        bt::Refresh();
+        Resize();
+        return;
+    case kCcBtSettings:
         Close();
         sys::OpenSettingsPage(L"ms-settings:bluetooth");
         return;
@@ -456,6 +554,19 @@ void ControlCenter::OnClick(int id) {
         App::Get().OpenSettings();
         return;
     default:
+        if (id >= kCcBt0 && id < kCcBt0 + static_cast<int>(bt_.size())) {
+            bt::Device& d = bt_[id - kCcBt0];
+            if (d.busy) return;
+            // Headphones and speakers connect from here; other devices open Windows' settings.
+            if (!d.audio || !bt::Toggle(d)) {
+                Close();
+                sys::OpenSettingsPage(L"ms-settings:bluetooth");
+                return;
+            }
+            d.busy = true;
+            Repaint();
+            return;
+        }
         if (id >= kCcNet0 && id < kCcNet0 + static_cast<int>(nets_.size())) {
             const sys::Network n = nets_[id - kCcNet0];
             if (n.connected) return;
@@ -492,7 +603,7 @@ void ControlCenter::OnSlide(int id, float t, bool done) {
 }
 
 void ControlCenter::OnWheel(float notches) {
-    if (wifiPage_ || !st_.hasAudio) return;
+    if (page_ != kMain || !st_.hasAudio) return;
     vol_ = mc::Clamp(vol_ + notches * 0.04f, 0, 1);
     sys::SetVolume(vol_);
     Repaint();

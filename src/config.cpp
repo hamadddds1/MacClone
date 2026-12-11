@@ -143,6 +143,7 @@ void Config::Load() {
     showWifi = ReadBool(path, L"MenuBar", L"ShowWifi", true);
     showVolume = ReadBool(path, L"MenuBar", L"ShowVolume", true);
     menuBarGlass = ReadBool(path, L"MenuBar", L"Glass", true);
+    deviceHud = ReadBool(path, L"MenuBar", L"DeviceHud", true);
 
     launcherHotkey = Clampi(ReadInt(path, L"Launcher", L"Hotkey", 0), 0, 1);
     calculator = ReadBool(path, L"Launcher", L"Calculator", true);
@@ -248,6 +249,7 @@ void Config::Save() const {
     WriteBool(path, L"MenuBar", L"ShowWifi", showWifi);
     WriteBool(path, L"MenuBar", L"ShowVolume", showVolume);
     WriteBool(path, L"MenuBar", L"Glass", menuBarGlass);
+    WriteBool(path, L"MenuBar", L"DeviceHud", deviceHud);
 
     WriteInt(path, L"Launcher", L"Hotkey", launcherHotkey);
     WriteBool(path, L"Launcher", L"Calculator", calculator);

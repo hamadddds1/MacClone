@@ -102,7 +102,7 @@ void UpdateCard::Present() {
     }
     Place();
     const float h0 = TargetHeight(CurrentView());
-    SetAnim(kAnimH, h0);
+    SetSpring(kAnimH, h0);
     Show(true, false);
     const bool reduce = App::Get().Cfg().reduceMotion;
     AnimateSlideIn(reduce ? 0.0f : (kW + kM) * scale_, 0.0f, reduce ? 0.2f : 0.45f, true);
@@ -113,7 +113,7 @@ void UpdateCard::ResetSteps() {
     step_ = std::max(0, StepOf(st_.phase));
     stepSince_ = mc::Now();
     installAsked_ = false;
-    SetAnim(kAnimStep, static_cast<float>(step_));
+    SetSpring(kAnimStep, static_cast<float>(step_));
 }
 
 void UpdateCard::OnUpdater(const update::Status& s) {
@@ -135,7 +135,7 @@ void UpdateCard::ShowOutcome(const update::Outcome& o) {
     outcome_ = o;
     outcomeShown_ = true;
     st_ = update::Status{};
-    SetAnim(kAnimCheck, 0);
+    SetSpring(kAnimCheck, 0);
     Present();
     if (o.ok) ArmLeave(10.0);
 }
@@ -175,13 +175,13 @@ void UpdateCard::ShowForTest(int what) {
     ResetSteps();
     if (what == 2) {
         step_ = 2;
-        SetAnim(kAnimStep, 2);
+        SetSpring(kAnimStep, 2);
     }
-    if (what == 1) SetAnim(kAnimFill, 0.375f);
-    if (what == 3) SetAnim(kAnimCheck, 1);
+    if (what == 1) SetSpring(kAnimFill, 0.375f);
+    if (what == 3) SetSpring(kAnimCheck, 1);
     if (IsOpen()) Show(false);
     Place();
-    SetAnim(kAnimH, TargetHeight(CurrentView()));
+    SetSpring(kAnimH, TargetHeight(CurrentView()));
     Show(true, false);
     Repaint();
 }

@@ -56,6 +56,7 @@ enum : UINT {
     WM_MC_CHAT,                    // MacChat: the reply sent new events
     WM_MC_MEDIA,                   // the playing song, its art or its state changed
     WM_MC_UPDATE,                  // the updater's phase or download progress changed
+    WM_MC_BT,                      // Bluetooth devices changed (bt.h)
 };
 
 // Commands sent between MacClone processes (wParam of WM_MC_COMMAND).

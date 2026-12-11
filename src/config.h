@@ -65,6 +65,7 @@ struct Config {
     bool showWifi = true;
     bool showVolume = true;
     bool menuBarGlass = true;    // false: fully see-through like macOS Tahoe
+    bool deviceHud = true;       // a card when headphones or other Bluetooth devices connect
 
     // Launcher
     int launcherHotkey = 0;      // 0 Alt+Space, 1 Ctrl+Space

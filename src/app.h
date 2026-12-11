@@ -20,6 +20,7 @@ class Alert;
 class WinAnim;
 class AppBarSlot;
 class UpdateCard;
+class DeviceHud;
 
 struct Notice {
     std::wstring title, body;
@@ -103,6 +104,7 @@ public:
     Dock* DockPtr() { return dock_.get(); }
     MenuBar* BarPtr() { return bar_.get(); }
     WinAnim* Anim() { return winanim_.get(); }
+    DeviceHud* Hud() { return deviceHud_.get(); }
 
     // The glass needs to know which screen areas it must keep fresh.
     void GlassChanged() { glassDirty_ = true; }
@@ -151,6 +153,7 @@ private:
     void SnapshotStep();
     void SelfTestStep();
     void OnUpdate();
+    void OnBluetooth();
     void ShowUpdateCard();
     bool updateWaiting_ = false; // an update was found while a game or full-screen app ran
 
@@ -193,6 +196,7 @@ private:
     std::unique_ptr<WinAnim> winanim_;
     std::unique_ptr<AppBarSlot> topSlot_, bottomSlot_;
     std::unique_ptr<UpdateCard> updateCard_;
+    std::unique_ptr<DeviceHud> deviceHud_;
     std::vector<Notice> notices_;
 };
 

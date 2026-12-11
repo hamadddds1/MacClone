@@ -1049,4 +1049,122 @@ void GSparkles(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c) {
     star(18.5f, 18.5f, 2.6f);
 }
 
+// Wi-Fi with fractional bars (0..3) so the level can glide between values, and a "connecting"
+// sweep: one bright arc travelling outward (sweep 0..1), as macOS does while it joins a network.
+void GWifiLevel(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c, float level, float sweep, bool off) {
+    Unit u(dc, box);
+    const float cx = 12, cy = 18.5f;
+    const D2D1_COLOR_F dim = Alpha(c, 0.3f);
+    const float radii[] = {5.4f, 9.4f, 13.4f};
+    if (sweep >= 0) {
+        const float pos = sweep * 3.6f - 0.3f; // which arc is lit
+        dc->FillEllipse(D2D1::Ellipse(P(cx, cy), 1.7f, 1.7f), B(c));
+        for (int i = 0; i < 3; ++i) {
+            const float d = std::fabs(pos - (i + 0.5f));
+            const float a = 0.3f + 0.7f * std::max(0.0f, 1.0f - d);
+            Arc(dc, cx, cy, radii[i], 45, 135, Alpha(c, c.a * a), 2.1f);
+        }
+        return;
+    }
+    dc->FillEllipse(D2D1::Ellipse(P(cx, cy), 1.7f, 1.7f), B(off ? dim : c));
+    for (int i = 0; i < 3; ++i) {
+        const float f = std::clamp(level - i, 0.0f, 1.0f);
+        Arc(dc, cx, cy, radii[i], 45, 135, Alpha(c, c.a * (0.3f + 0.7f * f)), 2.1f);
+    }
+    if (off) Line(dc, 5, 4, 19, 20, c, 2.0f);
+}
+
+void GHeadphones(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c) {
+    Unit u(dc, box);
+    Arc(dc, 12, 13, 8.2f, 0, 180, c, 1.9f);
+    dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(3.2f, 13, 7.6f, 20.5f), 1.8f, 1.8f), B(c));
+    dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(16.4f, 13, 20.8f, 20.5f), 1.8f, 1.8f), B(c));
+}
+
+void GEarbuds(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c) {
+    Unit u(dc, box);
+    // Two earbuds: a round head with a stem, mirrored.
+    dc->FillEllipse(D2D1::Ellipse(P(7, 7.5f), 3.6f, 3.6f), B(c));
+    dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(7.6f, 8.5f, 10, 20), 1.2f, 1.2f), B(c));
+    dc->FillEllipse(D2D1::Ellipse(P(17, 7.5f), 3.6f, 3.6f), B(c));
+    dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(14, 8.5f, 16.4f, 20), 1.2f, 1.2f), B(c));
+}
+
+void GSpeakerBox(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c) {
+    Unit u(dc, box);
+    dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(6, 3, 18, 21), 3, 3), B(c), 1.7f);
+    dc->DrawEllipse(D2D1::Ellipse(P(12, 14.5f), 3.3f, 3.3f), B(c), 1.6f);
+    dc->FillEllipse(D2D1::Ellipse(P(12, 7.4f), 1.3f, 1.3f), B(c));
+}
+
+void GKeyboard(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c) {
+    Unit u(dc, box);
+    dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(2.5f, 6.5f, 21.5f, 17.5f), 2.4f, 2.4f), B(c), 1.6f);
+    for (int r = 0; r < 2; ++r)
+        for (int k = 0; k < 5; ++k) dc->FillRectangle(D2D1::RectF(5.2f + k * 3, 9.2f + r * 3, 6.8f + k * 3, 10.6f + r * 3), B(c));
+    Line(dc, 8, 15, 16, 15, c, 1.4f);
+}
+
+void GMouse(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c) {
+    Unit u(dc, box);
+    dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(7, 3, 17, 21), 5, 5), B(c), 1.7f);
+    Line(dc, 12, 6.5f, 12, 9.5f, c, 1.7f);
+}
+
+void GGamepad(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c) {
+    Unit u(dc, box);
+    dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(2.5f, 7, 21.5f, 18), 5.5f, 5.5f), B(c), 1.7f);
+    Line(dc, 6.5f, 12.5f, 10.5f, 12.5f, c, 1.6f);
+    Line(dc, 8.5f, 10.5f, 8.5f, 14.5f, c, 1.6f);
+    dc->FillEllipse(D2D1::Ellipse(P(15.5f, 11.3f), 1.2f, 1.2f), B(c));
+    dc->FillEllipse(D2D1::Ellipse(P(17.6f, 13.6f), 1.2f, 1.2f), B(c));
+}
+
+void GPhone(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c) {
+    Unit u(dc, box);
+    dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(7, 2.5f, 17, 21.5f), 2.6f, 2.6f), B(c), 1.7f);
+    Line(dc, 10.5f, 5.2f, 13.5f, 5.2f, c, 1.4f);
+}
+
+void GLaptop(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c) {
+    Unit u(dc, box);
+    dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(4.5f, 5, 19.5f, 16), 1.6f, 1.6f), B(c), 1.7f);
+    Line(dc, 2, 19, 22, 19, c, 1.9f);
+}
+
+void GAirplane(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c) {
+    Unit u(dc, box);
+    auto g = Poly({P(12, 2.5f), P(13.4f, 4), P(13.4f, 9.5f), P(21, 14), P(21, 16), P(13.4f, 13.5f), P(13.4f, 18.2f), P(15.8f, 20),
+                   P(15.8f, 21.5f), P(12, 20.4f), P(8.2f, 21.5f), P(8.2f, 20), P(10.6f, 18.2f), P(10.6f, 13.5f), P(3, 16), P(3, 14),
+                   P(10.6f, 9.5f), P(10.6f, 4)},
+                  true);
+    if (g) dc->FillGeometry(g.Get(), B(c));
+}
+
+void GLeaf(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c) {
+    Unit u(dc, box);
+    auto g = Path([](ID2D1GeometrySink* s) {
+        s->BeginFigure(P(5, 19), D2D1_FIGURE_BEGIN_HOLLOW);
+        s->AddBezier(D2D1::BezierSegment(P(3, 9), P(10, 4), P(20, 4)));
+        s->AddBezier(D2D1::BezierSegment(P(20, 14), P(14, 20), P(5, 19)));
+        s->EndFigure(D2D1_FIGURE_END_CLOSED);
+    });
+    if (g) dc->DrawGeometry(g.Get(), B(c), 1.7f, RoundStroke());
+    Line(dc, 5, 19, 14, 10, c, 1.5f);
+}
+
+// The glyph for a Bluetooth device kind (bt::Kind order).
+void GDeviceKind(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c, int kind) {
+    switch (kind) {
+    case 0: GHeadphones(dc, box, c); break;
+    case 1: GSpeakerBox(dc, box, c); break;
+    case 2: GKeyboard(dc, box, c); break;
+    case 3: GMouse(dc, box, c); break;
+    case 4: GGamepad(dc, box, c); break;
+    case 5: GPhone(dc, box, c); break;
+    case 6: GLaptop(dc, box, c); break;
+    default: GBluetooth(dc, box, c); break;
+    }
+}
+
 } // namespace ui

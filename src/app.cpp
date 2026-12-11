@@ -17,8 +17,11 @@
 #include "taskbar.h"
 #include "winanim.h"
 #include "updatecard.h"
+#include "bt.h"
+#include "devicehud.h"
 #include "updater.h"
 
+#include <dbt.h>
 #include <shellapi.h>
 #include <shlobj.h>
 
@@ -179,6 +182,7 @@ struct Bench {
 struct Snapshot {
     bool on = false;
     std::wstring dir;
+    std::wstring only; // --only: just the stages whose names start with this
     int stage = -1;
     FILE* list = nullptr;
 } g_snap;
@@ -198,10 +202,33 @@ struct SelfTest {
     }
 } g_test;
 
+// Made-up Bluetooth devices for the snapshots and the self-test.
+std::vector<bt::Device> TestDevices() {
+    std::vector<bt::Device> v(4);
+    v[0].name = L"AirPods Pro";
+    v[0].kind = bt::Kind::Headphones;
+    v[0].connected = v[0].audio = true;
+    v[0].battery = 82;
+    v[0].addr = 0x1a2b3c4d5e01ULL;
+    v[1].name = L"MX Master 3S";
+    v[1].kind = bt::Kind::Mouse;
+    v[1].connected = true;
+    v[1].addr = 0x1a2b3c4d5e02ULL;
+    v[2].name = L"JBL Flip 6";
+    v[2].kind = bt::Kind::Speaker;
+    v[2].audio = true;
+    v[2].addr = 0x1a2b3c4d5e03ULL;
+    v[3].name = L"Keychron K2";
+    v[3].kind = bt::Kind::Keyboard;
+    v[3].addr = 0x1a2b3c4d5e04ULL;
+    return v;
+}
+
+
 const wchar_t* kSnapStages[] = {L"desktop",        L"controlcenter",  L"calendar",       L"logomenu",       L"appmenu",        L"launcher-search", L"launcher-chrome",
                                 L"launcher-grid",  L"settings-modules", L"settings-look", L"settings-dock",  L"settings-notify", L"settings-winanim",
                                 L"settings-system", L"settings-about", L"banner",        L"alert",          L"intro-hello",
-                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress", L"update-done", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
+                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"bt-hud", L"bt-hud-off", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
 
 const wchar_t* kPhaseNames[6] = {L"Dock: pointer sweeps (magnify)", L"Control Center + calendar open/close",
                                  L"Launcher grid: page slides",     L"Settings: page and module changes",
@@ -338,6 +365,7 @@ bool App::Init(const std::wstring& cmd) {
     glass::Glass::Get().Start(hwnd_, EffectiveGlass());
     UpdateCaptureVisibility();
     sys::Start(hwnd_);
+    bt::Start(hwnd_);
     taskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
     shellHookMsg_ = RegisterWindowMessageW(L"SHELLHOOK");
     RegisterShellHookWindow(hwnd_);
@@ -395,6 +423,7 @@ bool App::Init(const std::wstring& cmd) {
     if (HasArg(cmd, L"--snapshot")) {
         g_snap.on = true;
         g_snap.dir = ArgAfter(cmd, L"--snapshot");
+        g_snap.only = ArgAfter(cmd, L"--only");
         cfg_.firstRunDone = true;
         media::SetTestSong(true); // so the music tile and player have a song to show
         SetTimer(hwnd_, kTimerSnapshot, 2500, nullptr);
@@ -432,6 +461,8 @@ void App::Shutdown() {
     if (topSlot_) topSlot_->Remove();
     if (bottomSlot_) bottomSlot_->Remove();
     sys::Stop();
+    bt::Stop();
+    deviceHud_.reset();
     notify::Feed::Get().Stop();
     glass::Glass::Get().Stop();
     update::Updater::Get().Stop();
@@ -1020,6 +1051,25 @@ void App::SelfTestStep() {
         } else {
             t.Check(false, L"MacChat window opens");
         }
+        // 13. Bluetooth: device kinds from their class numbers, the Control Center list, and a
+        // connect that shows the device card.
+        {
+            using bt::Kind;
+            t.Check(bt::KindFromClass(0x240404) == Kind::Headphones && bt::KindFromClass(0x240414) == Kind::Speaker &&
+                        bt::KindFromClass(0x002580) == Kind::Mouse && bt::KindFromClass(0x002540) == Kind::Keyboard &&
+                        bt::KindFromClass(0x002508) == Kind::Gamepad && bt::KindFromClass(0x5a020c) == Kind::Phone &&
+                        bt::KindFromClass(0x10010c) == Kind::Computer,
+                    L"Bluetooth: headphones, speakers, mice, keyboards, controllers, phones and PCs are told apart");
+            bt::SetTestDevices(TestDevices());
+            ToggleControlCenter();
+            if (cc_) {
+                cc_->OpenPageForTest(2);
+                t.Check(cc_->PageForTest() == 2 && cc_->BtRowsForTest() == 4, L"Bluetooth: Control Center lists the paired devices");
+                cc_->Close();
+            }
+            bt::Device jbl = TestDevices()[2];
+            t.Check(bt::Toggle(jbl), L"Bluetooth: a speaker can be connected from the list");
+        }
         // 12. Music: the floating player opens with the song, and play/pause flips at once.
         t.lines.push_back(std::wstring(L"INFO  media sessions: ") +
                           (media::Available() ? L"Windows reports what is playing" : L"not available on this PC (Wine or old Windows)"));
@@ -1051,6 +1101,11 @@ void App::SelfTestStep() {
         }
         KillTimer(hwnd_, kTimerSelfTest);
         t.Check(banner_ && !banner_->Visible(), L"banners leave by themselves after 5 seconds");
+        {
+            const auto devs = bt::Devices();
+            t.Check(devs.size() == 4 && devs[2].connected, L"Bluetooth: the speaker shows as connected after the connect");
+            t.Check(deviceHud_ && deviceHud_->ShownCount() == 1 && !deviceHud_->Visible(), L"Bluetooth: connecting shows the device card, and it leaves by itself");
+        }
         if (!t.reportPath.empty()) {
             FILE* f = _wfopen(t.reportPath.c_str(), L"w, ccs=UTF-8");
             if (f) {
@@ -1112,6 +1167,23 @@ void App::OnUpdate() {
     }
     // A regular check that found nothing new, or couldn't reach GitHub, stays quiet.
     if (s.phase == update::Phase::UpToDate || s.phase == update::Phase::Failed) u.Dismiss();
+}
+
+void App::OnBluetooth() {
+    if (cc_) cc_->OnBluetooth();
+    if (bar_) bar_->OnStatus(); // headphones in place of the speaker
+    for (const bt::Change& c : bt::TakeChanges()) {
+        mc::Log(L"Bluetooth: %ls %ls", c.dev.name.c_str(), c.connected ? L"connected" : L"disconnected");
+        if (!cfg_.deviceHud || game_ || (fullscreen_ && !g_test.on && !g_snap.on)) continue;
+        if (!deviceHud_) {
+            deviceHud_ = std::make_unique<DeviceHud>();
+            if (!deviceHud_->Create()) {
+                deviceHud_.reset();
+                continue;
+            }
+        }
+        deviceHud_->Present(c);
+    }
 }
 
 void App::Notify(const std::wstring& title, const std::wstring& body) {
@@ -1371,6 +1443,13 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
     case WM_MC_UPDATE:
         OnUpdate();
         return 0;
+    case WM_MC_BT:
+        OnBluetooth();
+        return 0;
+    case WM_DEVICECHANGE:
+        // A device came or went (headphones connecting are one): read the Bluetooth list again.
+        if (w == DBT_DEVNODES_CHANGED || w == DBT_DEVICEARRIVAL || w == DBT_DEVICEREMOVECOMPLETE) bt::Refresh();
+        return TRUE;
     case WM_MC_MEDIA:
         if (cc_) cc_->OnMedia();
         if (player_) player_->OnMedia();
@@ -1865,8 +1944,12 @@ void App::SnapshotStep() {
     if (chat_ && chat_->Visible()) chat_->Show(false);
     if (PlayerOpen()) player_->Close();
     if (updateCard_ && updateCard_->Visible()) updateCard_->Show(false);
+    if (deviceHud_ && deviceHud_->Visible()) deviceHud_->Show(false);
 
     ++g_snap.stage;
+    while (!g_snap.only.empty() && g_snap.stage < static_cast<int>(std::size(kSnapStages)) &&
+           wcsncmp(kSnapStages[g_snap.stage], g_snap.only.c_str(), g_snap.only.size()) != 0)
+        ++g_snap.stage;
     if (g_snap.stage >= static_cast<int>(std::size(kSnapStages))) {
         KillTimer(hwnd_, kTimerSnapshot);
         if (g_snap.list) fclose(g_snap.list);
@@ -1941,6 +2024,19 @@ void App::SnapshotStep() {
             if (!updateCard_->Create()) updateCard_.reset();
         }
         if (updateCard_) updateCard_->ShowForTest(st == L"update-available" ? 0 : st == L"update-progress" ? 1 : 3);
+    }
+    if (st == L"bt-page" || st == L"bt-hud" || st == L"bt-hud-off") {
+        bt::SetTestDevices(TestDevices());
+        if (st == L"bt-page") {
+            ToggleControlCenter();
+            if (cc_) cc_->OpenPageForTest(2);
+        } else {
+            bt::Change c;
+            c.dev = TestDevices()[0];
+            c.connected = st == L"bt-hud";
+            c.dev.connected = c.connected;
+            bt::PushTestChange(c);
+        }
     }
     if (st == L"perf") {
         cfg_.modPerfOverlay = true;

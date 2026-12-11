@@ -88,6 +88,18 @@ void GCorners(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c);  
 void GGenie(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c);      // window pouring into a bar
 void GGauge(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c);      // speedometer: performance
 void GSparkles(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c);   // animated background
+void GWifiLevel(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c, float level, float sweep, bool off);
+void GHeadphones(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c);
+void GEarbuds(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c);
+void GSpeakerBox(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c);
+void GKeyboard(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c);
+void GMouse(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c);
+void GGamepad(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c);
+void GPhone(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c);
+void GLaptop(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c);
+void GAirplane(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c);
+void GLeaf(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c);
+void GDeviceKind(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c, int kind); // bt::Kind
 
 // Full-color icons -------------------------------------------------------------------------------
 void IconApps(ID2D1DeviceContext* dc, const D2D1_RECT_F& r);
