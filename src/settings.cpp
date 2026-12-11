@@ -212,6 +212,7 @@ void SettingsWindow::Open(int page) {
         UpdateScale();
         const int s = static_cast<int>(kShadow * scale_);
         SetHitRects({RECT{s, s, w - s, h - s}});
+        UseGlassRegion();
         Show(true, true);
         AnimateOpen(0.94f, w / 2.0f, h / 2.0f, 0.22f);
     } else if (IsIconic(hwnd_)) {

@@ -10,6 +10,16 @@ const float kSliderKey = 1e6f;
 
 LRESULT ImmSurface::Handle(UINT m, WPARAM w, LPARAM l) {
     switch (m) {
+    case WM_NCHITTEST: {
+        // The shadow around a panel is part of the window (so Windows doesn't cut it off) but not
+        // part of the panel: let the mouse fall through to MacClone's window underneath.
+        if (HasShapes()) {
+            POINT p = {GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+            ScreenToClient(hwnd_, &p);
+            if (!InSolid(p.x, p.y) && !winDrag_ && press_ < 0 && !dragging_) return HTTRANSPARENT;
+        }
+        break;
+    }
     case WM_MOUSEMOVE: {
         if (winDrag_) {
             POINT p;
@@ -54,6 +64,11 @@ LRESULT ImmSurface::Handle(UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_LBUTTONDOWN:
     case WM_LBUTTONDBLCLK: {
+        if (!InSolid(GET_X_LPARAM(l), GET_Y_LPARAM(l))) {
+            // A click on the shadow is a click outside: a popup closes, like any click elsewhere.
+            if (closeOnDeactivate_ && Visible() && !Closing()) OnDeactivated();
+            return 0;
+        }
         mx_ = GET_X_LPARAM(l) / scale_;
         my_ = GET_Y_LPARAM(l) / scale_;
         bool slider = false;
@@ -186,9 +201,15 @@ void ImmSurface::Tick(double now, float dt) {
 
 void ImmSurface::Draw(ID2D1DeviceContext* dc) {
     hits_.clear();
+    glassShapes_.clear();
     dc->SetTransform(D2D1::Matrix3x2F::Scale(scale_, scale_));
     DrawUI(dc);
     dc->SetTransform(D2D1::Matrix3x2F::Identity());
+    if (glassRegion_ && !glassShapes_.empty()) {
+        std::vector<HitShape> shapes = glassShapes_;
+        for (const RECT& r : extraHit_) shapes.push_back(HitShape{r, 0, 0});
+        SetHitShapes(shapes); // does nothing when the shape didn't change
+    }
     if (inside_ && !dragging_) {
         const int h = HitAt(mx_, my_);
         if (h != hover_) {
@@ -368,15 +389,23 @@ void ImmSurface::DrawGlass(ID2D1DeviceContext* dc, glass::Cache& cache, const D2
     const D2D1_RECT_F px = D2D1::RectF(std::round(r.left * scale_), std::round(r.top * scale_), std::round(r.right * scale_),
                                        std::round(r.bottom * scale_));
     // Keep the whole shadow inside the window: a shadow cut off at the window edge shows as a
-    // dim rectangle with a hard border (see DrawShadow for how far each side reaches).
+    // dim rectangle with a hard border. gfx::ShadowReach says how far each side reaches.
     if (s.shadow) {
+        const gfx::Reach k = gfx::ShadowReach(1.0f);
         float fit = s.shadowSize;
-        fit = std::min(fit, (px.left - 1) / 0.6f);
-        fit = std::min(fit, (w_ - px.right - 1) / 0.6f);
-        fit = std::min(fit, (h_ - px.bottom - 1) / 0.95f);
-        fit = std::min(fit, (px.top - 1) / 0.1f);
+        fit = std::min(fit, (px.left - 2) / k.side);
+        fit = std::min(fit, (w_ - px.right - 2) / k.side);
+        fit = std::min(fit, (h_ - px.bottom - 2) / k.bottom);
+        fit = std::min(fit, (px.top - 2) / k.top);
         s.shadowSize = std::max(0.0f, fit);
         if (s.shadowSize < 2) s.shadow = false;
+    }
+    if (glassRegion_) {
+        HitShape sh;
+        sh.r = RECT{static_cast<LONG>(px.left), static_cast<LONG>(px.top), static_cast<LONG>(px.right), static_cast<LONG>(px.bottom)};
+        sh.radius = s.radius;
+        sh.shadow = s.shadow ? s.shadowSize : 0;
+        glassShapes_.push_back(sh);
     }
     glass::Glass::Get().Draw(dc, cache, px, POINT{x_, y_}, s);
     dc->SetTransform(old);

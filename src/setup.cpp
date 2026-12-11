@@ -562,6 +562,7 @@ public:
         UpdateScale();
         const int m = static_cast<int>(kMargin * scale_);
         SetHitRects({RECT{m, m, w - m, h - m}});
+        UseGlassRegion();
         HICON icon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));
         SendMessageW(hwnd_, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(icon));
         SendMessageW(hwnd_, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(icon));

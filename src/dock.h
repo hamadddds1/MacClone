@@ -138,7 +138,6 @@ private:
     bool animating_ = false, fixOffsets_ = false;
     double lastHoverTime_ = 0;
     bool trashFull_ = false;
-    std::vector<RECT> lastRegion_;
     glass::Cache cache_;
     dockbg::Background bg_;
     bool bgTimer_ = false;

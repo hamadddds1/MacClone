@@ -69,7 +69,8 @@ void MenuPopup::Open(std::vector<MenuItem> items, POINT at, bool up, float minWi
     SetBounds(x, y, w, h);
     UpdateScale();
     RECT hit = {m, m, w - m, h - m};
-    SetHitRects({hit});
+    SetHitRects({hit}); // until the first frame; then the rounded panel and its shadow
+    UseGlassRegion();
     openedAt_ = mc::Now();
     Show(true, !child_);
     // Grow out of the point it hangs from, like a Mac menu.

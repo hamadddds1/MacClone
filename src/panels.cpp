@@ -30,7 +30,8 @@ void Panel::Resize() {
     SetBounds(x, y, w, h);
     UpdateScale();
     RECT hit = {m, m, w - m, h - m};
-    SetHitRects({hit});
+    SetHitRects({hit}); // until the first frame; then the rounded panel and its shadow
+    UseGlassRegion();
     Repaint();
 }
 

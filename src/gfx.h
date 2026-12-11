@@ -160,6 +160,19 @@ public:
     // Only these rectangles (window pixels) see the mouse; everything else clicks through.
     void SetHitRects(const std::vector<RECT>& rects);
     void ClearHitRects();
+    // The window's shape: rounded panels (window pixels) with the soft shadow each one casts
+    // (gfx::ShadowReach). Windows clips everything a window draws to its region, so the region
+    // follows the rounded panel and reaches as far as its shadow does, and the shadow fades to
+    // nothing exactly at the region's edge: no square corner and no cut-off shadow can show.
+    struct HitShape {
+        RECT r = {};          // the solid panel
+        float radius = 0;     // its corner radius
+        float shadow = 0;     // shadow size (0 = none)
+    };
+    void SetHitShapes(const std::vector<HitShape>& shapes);
+    // True when the point (window pixels) is on a solid panel, not on its shadow.
+    bool InSolid(int x, int y) const;
+    bool HasShapes() const { return hitSet_ && !shapes_.empty(); }
 
     // Compositor-driven open and close animations (fade + scale around an origin + slide).
     void AnimateOpen(float fromScale, float originX, float originY, float seconds, float fromDy = 0);
@@ -206,6 +219,7 @@ private:
     ComPtr<IDCompositionVisual> visual_;
     UINT swapW_ = 0, swapH_ = 0, swapFlags_ = 0;
     std::vector<RECT> hitRects_;
+    std::vector<HitShape> shapes_;
     bool hitSet_ = false;
 
     // Layered fallback.
@@ -234,6 +248,12 @@ private:
 };
 
 namespace gfx {
+// How far a panel's soft shadow reaches past the panel for a shadow of size s: the shadow is the
+// panel moved down by oy and grown by s, so it reaches s to the sides, 0.6 s above and 1.4 s below.
+struct Reach {
+    float side, top, bottom, oy;
+};
+inline Reach ShadowReach(float s) { return Reach{s, s * 0.6f, s * 1.4f, s * 0.4f}; }
 // An animation value that eases out from a to b over the given seconds.
 ComPtr<IDCompositionAnimation> EaseOut(float a, float b, float seconds);
 // An ease-in (slow start, fast end), for things leaving.

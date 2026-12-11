@@ -460,9 +460,10 @@ void Surface::SetBounds(int x, int y, int w, int h) {
     if (resized) {
         dirty_ = true;
         if (hitSet_) {
-            std::vector<RECT> keep = hitRects_;
-            hitRects_.clear();
-            SetHitRects(keep);
+            std::vector<HitShape> keep = shapes_;
+            shapes_.clear();
+            hitSet_ = false;
+            SetHitShapes(keep);
         }
     }
 }
@@ -674,25 +675,66 @@ void Surface::Render(double now, float dt) {
 }
 
 void Surface::SetHitRects(const std::vector<RECT>& rects) {
-    if (hitSet_ && rects.size() == hitRects_.size() &&
-        std::equal(rects.begin(), rects.end(), hitRects_.begin(),
-                   [](const RECT& a, const RECT& b) { return memcmp(&a, &b, sizeof(RECT)) == 0; }))
-        return;
+    std::vector<HitShape> shapes;
+    for (const auto& rc : rects) shapes.push_back(HitShape{rc, 0, 0});
+    SetHitShapes(shapes);
+}
+
+void Surface::SetHitShapes(const std::vector<HitShape>& shapes) {
+    auto same = [](const HitShape& a, const HitShape& b) {
+        return memcmp(&a.r, &b.r, sizeof(RECT)) == 0 && std::fabs(a.radius - b.radius) < 0.01f && std::fabs(a.shadow - b.shadow) < 0.01f;
+    };
+    if (hitSet_ && shapes.size() == shapes_.size() && std::equal(shapes.begin(), shapes.end(), shapes_.begin(), same)) return;
     HRGN rgn = CreateRectRgn(0, 0, 0, 0);
-    for (const auto& rc : rects) {
-        HRGN part = CreateRectRgnIndirect(&rc);
+    hitRects_.clear();
+    for (const auto& sh : shapes) {
+        const RECT& rc = sh.r;
+        HRGN part;
+        if (sh.radius <= 0.5f && sh.shadow <= 0.5f) {
+            part = CreateRectRgnIndirect(&rc);
+        } else {
+            // The outline of the shadow: the panel moved down by oy and grown by the shadow size,
+            // with the corner radius grown by the same amount. One extra pixel all round keeps the
+            // panel's own soft (antialiased) edge inside the region.
+            const gfx::Reach k = gfx::ShadowReach(sh.shadow);
+            const float grow = sh.shadow + 1.0f;
+            const int l = static_cast<int>(std::floor(rc.left - grow));
+            const int t = static_cast<int>(std::floor(rc.top + k.oy - grow));
+            const int r = static_cast<int>(std::ceil(rc.right + grow));
+            const int b = static_cast<int>(std::ceil(rc.bottom + k.oy + grow));
+            const int d = static_cast<int>(std::ceil(2 * (sh.radius + grow)));
+            // CreateRoundRectRgn leaves out the right and bottom edges, hence the + 1.
+            part = CreateRoundRectRgn(l, t, r + 1, b + 1, d, d);
+        }
         CombineRgn(rgn, rgn, part, RGN_OR);
         DeleteObject(part);
+        hitRects_.push_back(rc);
     }
     SetWindowRgn(hwnd_, rgn, FALSE); // the window owns the region now
-    hitRects_ = rects;
+    shapes_ = shapes;
     hitSet_ = true;
+}
+
+bool Surface::InSolid(int x, int y) const {
+    if (!hitSet_ || shapes_.empty()) return true;
+    for (const auto& sh : shapes_) {
+        const RECT& r = sh.r;
+        if (x < r.left || x >= r.right || y < r.top || y >= r.bottom) continue;
+        const float rad = sh.radius;
+        if (rad <= 0.5f) return true;
+        // Inside the box: also inside the rounded corners?
+        const float cx = std::clamp(x + 0.5f, r.left + rad, r.right - rad), cy = std::clamp(y + 0.5f, r.top + rad, r.bottom - rad);
+        const float dx = x + 0.5f - cx, dy = y + 0.5f - cy;
+        if (dx * dx + dy * dy <= rad * rad) return true;
+    }
+    return false;
 }
 
 void Surface::ClearHitRects() {
     if (!hitSet_) return;
     SetWindowRgn(hwnd_, nullptr, FALSE);
     hitRects_.clear();
+    shapes_.clear();
     hitSet_ = false;
 }
 
@@ -936,12 +978,27 @@ bool Surface::SaveFramePng(const std::wstring& path) {
         FAILED(enc->CreateNewFrame(&frame, nullptr)) || FAILED(frame->Initialize(nullptr)))
         return false;
     frame->SetSize(swapW_, swapH_);
+    // Windows shows only what is inside the window's region; the picture saved for the tests
+    // shows exactly that, so a square corner or a cut shadow shows up in them too.
+    std::vector<BYTE> clipped;
+    if (hitSet_) {
+        clipped.assign(static_cast<const BYTE*>(bits_), static_cast<const BYTE*>(bits_) + static_cast<size_t>(swapW_) * swapH_ * 4);
+        HRGN rgn = CreateRectRgn(0, 0, 0, 0);
+        if (GetWindowRgn(hwnd_, rgn) != ERROR) {
+            for (UINT y = 0; y < swapH_; ++y)
+                for (UINT x = 0; x < swapW_; ++x)
+                    if (!PtInRegion(rgn, static_cast<int>(x), static_cast<int>(y)))
+                        memset(&clipped[(static_cast<size_t>(y) * swapW_ + x) * 4], 0, 4);
+        }
+        DeleteObject(rgn);
+    }
+    const void* src = clipped.empty() ? bits_ : static_cast<const void*>(clipped.data());
     WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppPBGRA;
     frame->SetPixelFormat(&fmt);
     if (fmt != GUID_WICPixelFormat32bppPBGRA) {
         // The encoder wants straight alpha: convert a copy.
         std::vector<BYTE> px(static_cast<size_t>(swapW_) * swapH_ * 4);
-        const BYTE* in = static_cast<const BYTE*>(bits_);
+        const BYTE* in = static_cast<const BYTE*>(src);
         for (size_t i = 0; i < px.size(); i += 4) {
             const BYTE a = in[i + 3];
             for (int c = 0; c < 3; ++c) px[i + c] = a ? static_cast<BYTE>(std::min(255, in[i + c] * 255 / a)) : 0;
@@ -949,7 +1006,7 @@ bool Surface::SaveFramePng(const std::wstring& path) {
         }
         frame->WritePixels(swapH_, swapW_ * 4, static_cast<UINT>(px.size()), px.data());
     } else {
-        frame->WritePixels(swapH_, swapW_ * 4, swapW_ * swapH_ * 4, static_cast<BYTE*>(bits_));
+        frame->WritePixels(swapH_, swapW_ * 4, swapW_ * swapH_ * 4, static_cast<BYTE*>(const_cast<void*>(src)));
     }
     return SUCCEEDED(frame->Commit()) && SUCCEEDED(enc->Commit());
 }

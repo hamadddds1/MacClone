@@ -42,6 +42,7 @@ void BannerCard::PlaceAt(int slot, bool arriving) {
         UpdateScale();
         const int m = static_cast<int>(kBanMargin * scale_), e = static_cast<int>(8 * scale_);
         SetHitRects({RECT{m - e, m - e, w - m, h - m}}); // the panel, plus the close button at its corner
+        UseGlassRegion({RECT{m - e, m - e, m + e, m + e}});
         slot_ = slot;
         Show(true, false);
         // Slides in from the right edge of the screen on a spring.
@@ -211,6 +212,7 @@ bool Alert::Create(const std::wstring& title, const std::wstring& body, std::vec
     UpdateScale();
     const int m = static_cast<int>(kAlertMargin * scale_);
     SetHitRects({RECT{m, m, w - m, h - m}});
+    UseGlassRegion();
     Show(true, true);
     AnimateOpen(1.08f, w / 2.0f, h / 2.0f, 0.2f);
     SetForegroundWindow(hwnd_);
@@ -685,7 +687,6 @@ void PerfOverlay::Start() {
     SetBounds(mon.left + static_cast<int>(10 * scale_), mon.top + App::Get().MenuBarHeight() + static_cast<int>(10 * scale_),
               static_cast<int>(280 * scale_), static_cast<int>(190 * scale_));
     UpdateScale();
-    SetHitRects({RECT{0, 0, 0, 0}}); // never takes the mouse
     double a, b, c;
     perf::ProcessUsage(a, b, c);
     Show(true, false);
@@ -702,6 +703,7 @@ void PerfOverlay::Stop() {
 }
 
 LRESULT PerfOverlay::HandleMore(UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_NCHITTEST) return HTTRANSPARENT; // never takes the mouse
     if (m == WM_TIMER && w == kTimerPerf) {
         stats_ = perf::Last();
         perf::ProcessUsage(cpu_, ws_, priv_);
@@ -754,6 +756,9 @@ void PerfOverlay::DrawUI(ID2D1DeviceContext* dc) {
     const D2D1_COLOR_F white = Rgba(255, 255, 255), dim = Rgba(255, 255, 255, 0.65f);
     const float lines = 5.0f + std::min<size_t>(stats_.perModule.size(), 5);
     const D2D1_RECT_F r = D2D1::RectF(0, 0, Dw(), 12 + lines * 17);
+    // The window shows only its rounded card (an empty region would hide it on Windows, which
+    // clips what a window draws to its region); the mouse passes through it (WM_NCHITTEST).
+    SetHitShapes({HitShape{RECT{0, 0, w_, static_cast<LONG>(std::ceil(r.bottom * scale_))}, 8 * scale_, 0}});
     FillRR(dc, r, 8, Rgba(0, 0, 0, 0.62f));
     wchar_t buf[160];
     const double avg = stats_.frames ? stats_.totalMs / stats_.frames : 0;

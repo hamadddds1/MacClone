@@ -15,6 +15,8 @@ namespace {
 const double kBouncePeriod = 0.62;
 const float kPi = 3.14159265f;
 const UINT_PTR kTimerRefresh = 1;
+const float kBarShadow = 16.0f;   // the bar's shadow, in points
+const float kLabelShadow = 8.0f;  // the name tag's shadow
 const UINT_PTR kTimerHide = 2;
 const UINT_PTR kTimerTrash = 3;
 const UINT_PTR kTimerBg = 4;
@@ -23,12 +25,6 @@ const UINT_PTR kTimerIcons = 5;
 const UINT kIconRetryMs[] = {1500, 4000, 10000, 30000, 60000};
 const UINT kMsgTrashChanged = WM_APP + 60;
 
-bool SameRects(const std::vector<RECT>& a, const std::vector<RECT>& b) {
-    if (a.size() != b.size()) return false;
-    for (size_t i = 0; i < a.size(); ++i)
-        if (memcmp(&a[i], &b[i], sizeof(RECT)) != 0) return false;
-    return true;
-}
 } // namespace
 
 bool Dock::Create() {
@@ -694,7 +690,7 @@ void Dock::UpdateGeometry(bool force) {
     if (force || W != w_ || H != h_ || x_ != mon_.left || y_ != mon_.bottom - H) {
         SetBounds(mon_.left, mon_.bottom - H, W, H);
         UpdateScale();
-        lastRegion_.clear();
+        ClearHitRects();
     }
     barBottomRest_ = h_ - margin_;
     animating_ = true;
@@ -859,21 +855,27 @@ Dock::Item* Dock::HitTest(float x, float y) {
 }
 
 void Dock::UpdateRegion() {
-    std::vector<RECT> rects;
-    auto add = [&](float l, float t, float r, float b) {
-        RECT rc = {static_cast<LONG>(std::floor(l)) - 1, static_cast<LONG>(std::floor(t)) - 1,
-                   static_cast<LONG>(std::ceil(r)) + 1, static_cast<LONG>(std::ceil(b)) + 1};
+    // Windows clips what the dock draws to this region, so it follows the rounded bar and reaches
+    // as far as the bar's shadow (a rectangle here would show the shadow in square corners).
+    std::vector<HitShape> shapes;
+    auto clampRect = [&](float l, float t, float r, float b, RECT& rc) {
+        rc = {static_cast<LONG>(std::floor(l)), static_cast<LONG>(std::floor(t)), static_cast<LONG>(std::ceil(r)),
+              static_cast<LONG>(std::ceil(b))};
         rc.left = std::max<LONG>(rc.left, 0);
         rc.top = std::max<LONG>(rc.top, 0);
         rc.right = std::min<LONG>(rc.right, w_);
         rc.bottom = std::min<LONG>(rc.bottom, h_);
-        if (rc.right > rc.left && rc.bottom > rc.top) rects.push_back(rc);
+        return rc.right > rc.left && rc.bottom > rc.top;
+    };
+    auto add = [&](float l, float t, float r, float b, float radius, float shadow) {
+        RECT rc;
+        if (clampRect(l, t, r, b, rc)) shapes.push_back(HitShape{rc, radius, shadow});
     };
     if (hideT_ >= 0.999f) {
         // Hidden: a thin strip at the screen edge brings it back.
-        add(bar_.left, static_cast<float>(h_) - std::max(2.0f, 2 * scale_), bar_.right, static_cast<float>(h_));
+        add(bar_.left, static_cast<float>(h_) - std::max(2.0f, 2 * scale_), bar_.right, static_cast<float>(h_), 0, 0);
     } else {
-        add(bar_.left, bar_.top, bar_.right, std::min(bar_.bottom, static_cast<float>(h_)));
+        add(bar_.left, bar_.top, bar_.right, std::min(bar_.bottom, static_cast<float>(h_)), radius_, kBarShadow * scale_);
         float l = 1e9f, t = 1e9f, r = -1e9f;
         for (const auto& it : items_) {
             if (it.kind == Kind::Separator || it.iconTop >= bar_.top) continue;
@@ -881,12 +883,13 @@ void Dock::UpdateRegion() {
             r = std::max(r, it.slotL + it.offset + it.slotW);
             t = std::min(t, it.iconTop);
         }
-        if (r > l) add(l, t, r, bar_.top + 1);
-        if (dragging_) add(dragX_ - grabDX_ - s_, dragY_ - grabDY_ - s_, dragX_ - grabDX_ + s_ * 2, dragY_ - grabDY_ + s_ * 2);
+        if (r > l) add(l - 1, t - 1, r + 1, bar_.top + 1, 0, 0);
+        if (dragging_) add(dragX_ - grabDX_ - s_, dragY_ - grabDY_ - s_, dragX_ - grabDX_ + s_ * 2, dragY_ - grabDY_ + s_ * 2, 0, 0);
+        // The app's name above its icon, with its own small shadow.
+        if (labelA_ > 0.01f && labelRect_.right > labelRect_.left)
+            add(labelRect_.left, labelRect_.top, labelRect_.right, labelRect_.bottom, 7 * scale_, kLabelShadow * scale_);
     }
-    if (SameRects(rects, lastRegion_)) return;
-    SetHitRects(rects);
-    lastRegion_ = rects;
+    SetHitShapes(shapes); // does nothing when the shape didn't change
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1004,7 +1007,7 @@ void Dock::DrawLabel(ID2D1DeviceContext* dc) {
     dc->PushLayer(D2D1::LayerParameters1(Inset(labelRect_, -16 * scale_, -16 * scale_), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
                                          D2D1::IdentityMatrix(), labelA_),
                   nullptr);
-    glass::Glass::DrawShadow(dc, labelRect_, h / 2, 8 * scale_, 0.25f);
+    glass::Glass::DrawShadow(dc, labelRect_, 7 * scale_, kLabelShadow * scale_, 0.25f);
     FillRR(dc, labelRect_, 7 * scale_, dark ? Rgba(40, 40, 46, 0.94f) : Rgba(250, 250, 252, 0.96f));
     glass::Glass::DrawRim(dc, labelRect_, 7 * scale_, dark, 0.8f);
     Text(dc, it->name, Inset(labelRect_, 10 * scale_, 0), px, dark ? Rgba(255, 255, 255, 0.95f) : Rgba(0, 0, 0, 0.85f), kCenter);
@@ -1020,7 +1023,7 @@ void Dock::Draw(ID2D1DeviceContext* dc) {
     glass::Style st = AppGlassStyle();
     st.radius = radius_;
     st.blur *= scale_;
-    st.shadowSize = 16 * scale_;
+    st.shadowSize = kBarShadow * scale_;
     st.shadowAlpha = 0.22f;
     st.tint = mc::Clamp(st.tint - 0.05f, 0, 1);
     glass::Glass::Get().Draw(dc, cache_, bar_, POINT{x_, y_}, st);
@@ -1112,6 +1115,13 @@ void Dock::OnTimer(UINT_PTR id) {
 
 LRESULT Dock::Handle(UINT m, WPARAM w, LPARAM l) {
     switch (m) {
+    case WM_NCHITTEST: {
+        // The bar's shadow belongs to the window (so it isn't cut off) but takes no clicks.
+        POINT p = {GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+        ScreenToClient(hwnd_, &p);
+        if (!InSolid(p.x, p.y)) return HTTRANSPARENT;
+        break;
+    }
     case WM_MOUSEACTIVATE:
         return MA_NOACTIVATE;
     case kMsgTrashChanged: {

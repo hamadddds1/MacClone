@@ -538,16 +538,27 @@ ID2D1Bitmap1* Glass::CpuBlurred(ID2D1DeviceContext* dc, float blurPx, bool dark,
 }
 
 void Glass::DrawShadow(ID2D1DeviceContext* dc, const D2D1_RECT_F& r, float radius, float size, float alpha) {
-    if (size <= 0 || alpha <= 0) return;
-    const int steps = 7;
-    for (int i = steps; i >= 1; --i) {
-        const float t = i / static_cast<float>(steps);
-        const float grow = size * t;
-        const float a = alpha * (1 - t) * (1 - t) * 0.45f;
-        const D2D1_RECT_F rr = D2D1::RectF(r.left - grow * 0.6f, r.top - grow * 0.35f + size * 0.25f,
-                                           r.right + grow * 0.6f, r.bottom + grow * 0.8f + size * 0.15f);
-        dc->FillRoundedRectangle(D2D1::RoundedRect(rr, radius + grow * 0.7f, radius + grow * 0.7f),
-                                 Gfx::Get().Brush(D2D1::ColorF(0, 0, 0, a)));
+    if (size <= 0.5f || alpha <= 0) return;
+    // Concentric rounded rectangles: growing a rounded rectangle by e gives exactly a rounded
+    // rectangle with its radius grown by e, so the stack shades by true distance from the panel,
+    // round at the corners like the panel itself. The darkness falls smoothly to nothing at
+    // distance "size", which is where the window's region ends (Surface::SetHitShapes).
+    const gfx::Reach k = gfx::ShadowReach(size);
+    const int n = std::clamp(static_cast<int>(size / 1.25f), 3, 24);
+    const float peak = alpha * 0.85f;
+    auto target = [&](float d) {
+        const float u = mc::Clamp(1.0f - d / size, 0, 1);
+        return peak * u * u * std::sqrt(u); // u^2.5: soft tail, no visible ring
+    };
+    float outer = 0; // coverage of the layers already drawn (outside this one)
+    for (int j = n - 1; j >= 0; --j) {
+        const float e = size * (j + 1) / n;
+        const float want = target(e - size / (2.0f * n));
+        const float a = 1.0f - (1.0f - want) / std::max(0.001f, 1.0f - outer);
+        outer = want;
+        if (a <= 0.0005f) continue;
+        const D2D1_RECT_F rr = D2D1::RectF(r.left - e, r.top + k.oy - e, r.right + e, r.bottom + k.oy + e);
+        dc->FillRoundedRectangle(D2D1::RoundedRect(rr, radius + e, radius + e), Gfx::Get().Brush(D2D1::ColorF(0, 0, 0, a)));
     }
 }
 

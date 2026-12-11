@@ -14,6 +14,12 @@ class ImmSurface : public Surface {
 public:
     // Popups close when they lose focus.
     void SetCloseOnDeactivate(bool v) { closeOnDeactivate_ = v; }
+    // The window's region follows the glass panels it draws (DrawGlass) and their shadows, plus
+    // these extra rectangles (window pixels, e.g. a close button that sits over the edge).
+    void UseGlassRegion(std::vector<RECT> extra = {}) {
+        glassRegion_ = true;
+        extraHit_ = std::move(extra);
+    }
 
 protected:
     virtual void DrawUI(ID2D1DeviceContext* dc) = 0;
@@ -105,6 +111,9 @@ private:
     bool inside_ = false, tracking_ = false, dragging_ = false;
     int hover_ = -1, press_ = -1;
     bool closeOnDeactivate_ = false;
+    bool glassRegion_ = false;
+    std::vector<RECT> extraHit_;
+    std::vector<HitShape> glassShapes_;
     // Window drag.
     bool winDrag_ = false, movePending_ = false, releasing_ = false;
     POINT dragCursor_ = {}, dragWin_ = {}, moveTo_ = {};

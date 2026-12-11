@@ -233,6 +233,7 @@ void Launcher::Layout() {
         SetBounds(x, y, w, h);
         const int s = static_cast<int>(kShadow * scale_);
         SetHitRects({RECT{s, s, w - s, h - s}});
+        UseGlassRegion();
     }
     UpdateScale();
 }
