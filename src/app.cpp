@@ -20,6 +20,7 @@
 #include "updatecard.h"
 #include "bt.h"
 #include "devicehud.h"
+#include "island.h"
 #include "updater.h"
 #include "spotlight.h"
 #include "mission.h"
@@ -291,7 +292,7 @@ std::vector<bt::Device> TestDevices() {
 const wchar_t* kSnapStages[] = {L"desktop",        L"controlcenter",  L"calendar",       L"calendar-open",  L"logomenu",       L"appmenu",        L"launcher-search", L"spotlight-settings", L"spotlight-convert", L"launcher-chrome",
                                 L"launcher-grid",  L"settings-modules", L"settings-look", L"settings-dock",  L"settings-notify", L"settings-winanim",
                                 L"settings-system", L"settings-about", L"banner",        L"alert",          L"intro-hello",
-                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"switcher", L"quicklook-image", L"quicklook-text", L"livetext", L"shot-thumb", L"clip", L"focus", L"wallpaper", L"settings-wallpaper", L"settings-corners", L"stage", L"widgets", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
+                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"switcher", L"quicklook-image", L"quicklook-text", L"livetext", L"shot-thumb", L"clip", L"focus", L"wallpaper", L"settings-wallpaper", L"settings-corners", L"island", L"island-player", L"island-device", L"island-power", L"stage", L"widgets", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
 
 const wchar_t* kPhaseNames[6] = {L"Dock: pointer sweeps (magnify)", L"Control Center + calendar open/close",
                                  L"Launcher grid: page slides",     L"Settings: page and module changes",
@@ -539,6 +540,7 @@ void App::Shutdown() {
     bt::Stop();
     tray::Stop();
     deviceHud_.reset();
+    island_.reset();
     notify::Feed::Get().Stop();
     glass::Glass::Get().Stop();
     update::Updater::Get().Stop();
@@ -697,7 +699,19 @@ void App::ApplyModules() {
     if (!wantAnim) winanim_.reset();
     media::SetNotifyWindow(hwnd_);
     // The menu bar's music icon needs to know when something plays.
-    media::Background((cfg_.modMenuBar && cfg_.showNowPlaying) || (cfg_.widgets && cfg_.widgetMusic));
+    media::Background((cfg_.modMenuBar && cfg_.showNowPlaying) || (cfg_.widgets && cfg_.widgetMusic) || cfg_.island);
+    // Dynamic Island: made when it is turned on, gone when it is turned off.
+    if (cfg_.island && !island_) {
+        island_ = std::make_unique<Island>();
+        if (island_->Create()) {
+            island_->SetQuiet(fullscreen_);
+            island_->OnMedia();
+        } else {
+            island_.reset();
+        }
+    } else if (!cfg_.island && island_) {
+        island_.reset();
+    }
     // Other apps' tray icons, only while the menu bar shows them.
     if (cfg_.modMenuBar && cfg_.trayIcons && !g_test.on && !g_snap.on) tray::Start(hwnd_);
     else if (tray::Running()) tray::Stop();
@@ -900,8 +914,19 @@ void App::Woke(const wchar_t* why) {
 }
 
 void App::OnPowerChanged() {
+    const bool wasCharging = sys::Get().charging, hadPower = sys::Get().hasBattery;
     if (!sys::RefreshPower()) return;
     ++powerEvents_;
+    const sys::Status& ps = sys::Get();
+    if (island_ && hadPower && ps.hasBattery && ps.charging != wasCharging && !game_) {
+        Island::Activity a;
+        a.kind = Island::kPower;
+        a.on = ps.charging;
+        a.level = ps.battery;
+        a.title = ps.charging ? mc::T(L"Mengisi daya", L"Charging") : mc::T(L"Pakai baterai", L"On battery");
+        a.sub = ps.charging ? mc::T(L"Charger tersambung", L"Charger connected") : mc::T(L"Charger dilepas", L"Charger disconnected");
+        island_->News(a);
+    }
     if (bar_) bar_->OnStatus();
     if (cc_) cc_->OnStatus();
     if (dock_) dock_->ConfigureBackground(); // pause-on-battery may now apply
@@ -1785,6 +1810,35 @@ void App::SelfTestStep() {
             t.Check(keys && dndOn && dndOff && clipOk, L"Hot corners: Do Not Disturb and clipboard history from a corner; a corner's key is needed");
         }
 
+        // 35. Dynamic Island: news opens it, it goes back by itself, it opens into a player while a
+        //     song plays, and it stays away during full-screen apps.
+        if (island_) {
+            Island::Activity a;
+            a.kind = Island::kPower;
+            a.on = true;
+            a.level = 0.5f;
+            a.title = L"Charging";
+            island_->News(a);
+            const bool news = island_->StateForTest() == Island::kNews && island_->Visible();
+            island_->EndNewsForTest();
+            const bool playing = media::Current().playing;
+            const bool back = island_->StateForTest() == (playing ? Island::kCompact : Island::kHidden);
+            bool player = true;
+            if (playing) {
+                island_->HoverForTest(true);
+                player = island_->StateForTest() == Island::kPlayer;
+                island_->HoverForTest(false);
+            }
+            island_->SetQuiet(true);
+            const bool quiet = island_->StateForTest() == Island::kHidden;
+            island_->News(a);
+            const bool stillQuiet = island_->StateForTest() == Island::kHidden;
+            island_->EndNewsForTest();
+            island_->SetQuiet(false);
+            t.Check(news && back && player && quiet && stillQuiet,
+                    L"Dynamic Island: news opens it and it goes back; a song opens into a player; full screen keeps it away");
+        }
+
         // 28. Window tiling: halves, quarters and fill leave an even margin; Center keeps the size;
         //     a window tiled and then sent back gets its own size again.
         {
@@ -2281,7 +2335,9 @@ void App::SelfTestStep() {
         {
             const auto devs = bt::Devices();
             t.Check(devs.size() == 4 && devs[2].connected, L"Bluetooth: the speaker shows as connected after the connect");
-            t.Check(deviceHud_ && deviceHud_->ShownCount() == 1 && !deviceHud_->Visible(), L"Bluetooth: connecting shows the device card, and it leaves by itself");
+            t.Check(island_ ? island_->DeviceNewsForTest() == 1 && island_->StateForTest() != Island::kNews
+                            : deviceHud_ && deviceHud_->ShownCount() == 1 && !deviceHud_->Visible(),
+                    L"Bluetooth: connecting shows the device card (or the island), and it leaves by itself");
         }
         if (!t.reportPath.empty()) {
             FILE* f = _wfopen(t.reportPath.c_str(), L"w, ccs=UTF-8");
@@ -2352,7 +2408,20 @@ void App::OnBluetooth() {
     if (widgets_) widgets_->OnBluetooth();
     for (const bt::Change& c : bt::TakeChanges()) {
         mc::Log(L"Bluetooth: %ls %ls", c.dev.name.c_str(), c.connected ? L"connected" : L"disconnected");
-        if (!cfg_.deviceHud || game_ || (fullscreen_ && !g_test.on && !g_snap.on)) continue;
+        if (game_ || (fullscreen_ && !g_test.on && !g_snap.on)) continue;
+        if (island_) {
+            // The island tells it in place of the card.
+            Island::Activity a;
+            a.kind = Island::kDevice;
+            a.title = c.dev.name;
+            a.sub = c.connected ? mc::T(L"Tersambung", L"Connected") : mc::T(L"Terputus", L"Disconnected");
+            a.device = static_cast<int>(c.dev.kind);
+            a.on = c.connected;
+            a.level = c.connected && c.dev.battery >= 0 ? c.dev.battery / 100.0f : -1;
+            island_->News(a);
+            continue;
+        }
+        if (!cfg_.deviceHud) continue;
         if (!deviceHud_) {
             deviceHud_ = std::make_unique<DeviceHud>();
             if (!deviceHud_->Create()) {
@@ -2507,6 +2576,15 @@ void App::SetFocusMode(int mode, int span, bool automatic) {
         heldNotices_ = 0;
     }
     if (!(g_test.on || g_snap.on)) cfg_.Save();
+    if (island_ && cfg_.focusMode != prev && (mode != focus::kOff || prev != focus::kOff) && !game_) {
+        Island::Activity a;
+        a.kind = Island::kFocus;
+        a.on = cfg_.focusMode != focus::kOff;
+        a.focus = a.on ? cfg_.focusMode : prev;
+        a.title = focus::Name(a.focus);
+        a.sub = a.on ? focus::UntilText(cfg_.focusUntil, now) : mc::T(L"Notifikasi muncul lagi", L"Notifications are back");
+        island_->News(a);
+    }
     if (bar_) bar_->Invalidate();
     if (cc_ && cc_->IsOpen()) cc_->Invalidate();
     CheckFocus();
@@ -2842,6 +2920,7 @@ void App::CheckFullscreen() {
     if (bar_) bar_->SetSuppressed(hide);
     if (dock_) dock_->SetSuppressed(hide);
     if (g_corners) g_corners->SetShown(!game);
+    if (island_) island_->SetQuiet(fs);
     if (changed) {
         if (dock_) dock_->ConfigureBackground(); // pauses or resumes its animation
         UpdateReservedSpace();
@@ -3051,6 +3130,7 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
         if (music_) music_->OnMedia();
         if (bar_) bar_->OnMedia();
         if (widgets_) widgets_->OnMedia();
+        if (island_) island_->OnMedia();
         return 0;
     case WM_MC_COMMAND:
         switch (w) {
@@ -3702,6 +3782,29 @@ void App::SnapshotStep() {
                              "- Charcoal\n- Corn, 6 ears\n- Lemons\n\t- one for the fish\n\nRemember: the shop closes at 9 on Saturdays.\n");
         if (st == L"quicklook-image") ocr::SetAvailableForTest(true); // shows "Copy Text" even where Windows can't read
         quicklook_->OpenNowForTest(f);
+    }
+    if (st.rfind(L"island", 0) == 0 && island_) {
+        media::SetTestSong(true);
+        island_->OnMedia();
+        island_->EndNewsForTest();
+        if (st == L"island-player") island_->HoverForTest(true);
+        if (st == L"island-device") {
+            Island::Activity a;
+            a.kind = Island::kDevice;
+            a.title = L"AirPods Pro";
+            a.sub = L"Connected";
+            a.device = static_cast<int>(TestDevices()[0].kind);
+            a.level = 0.8f;
+            island_->News(a);
+        }
+        if (st == L"island-power") {
+            Island::Activity a;
+            a.kind = Island::kPower;
+            a.title = L"Charging";
+            a.sub = L"Charger connected";
+            a.level = 0.64f;
+            island_->News(a);
+        }
     }
     if (st == L"focus" && cc_) {
         SetFocusMode(focus::kWork, focus::kHour);

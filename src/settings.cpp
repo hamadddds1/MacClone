@@ -1074,6 +1074,10 @@ void SettingsWindow::PageMenuBar(ID2D1DeviceContext* dc) {
     ToggleRow(dc, kIdW + 11, mc::T(L"Tampilkan detik", L"Show seconds"), mc::T(L"Bangun tiap detik, bukan tiap menit", L"Wakes every second instead of every minute"), c.showSeconds);
     ToggleRow(dc, kIdW + 12, mc::T(L"Tampilkan hari", L"Show the day"), L"", c.showDay);
     ToggleRow(dc, kIdW + 13, mc::T(L"Tampilkan tanggal", L"Show the date"), L"", c.showDate);
+    Heading(dc, L"Dynamic Island");
+    ToggleRow(dc, kIdW + 14, L"Dynamic Island",
+              mc::T(L"Pil hitam di tengah atas: musik, headphone, charger dan Focus", L"A black pill at the top: music, headphones, charger and Focus"),
+              c.island);
     Heading(dc, mc::T(L"Ikon", L"Icons"));
     ToggleRow(dc, kIdW + 20, L"Wi-Fi", L"", c.showWifi);
     ToggleRow(dc, kIdW + 21, mc::T(L"Baterai", L"Battery"), L"", c.showBattery);

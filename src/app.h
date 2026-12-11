@@ -39,6 +39,7 @@ class WinAnim;
 class AppBarSlot;
 class UpdateCard;
 class DeviceHud;
+class Island;
 
 struct Notice {
     std::wstring title, body;
@@ -177,6 +178,7 @@ public:
     MenuBar* BarPtr() { return bar_.get(); }
     WinAnim* Anim() { return winanim_.get(); }
     DeviceHud* Hud() { return deviceHud_.get(); }
+    Island* GetIsland() { return island_.get(); }
 
     // The glass needs to know which screen areas it must keep fresh.
     void GlassChanged() { glassDirty_ = true; }
@@ -310,6 +312,7 @@ private:
     std::unique_ptr<AppBarSlot> topSlot_, bottomSlot_;
     std::unique_ptr<UpdateCard> updateCard_;
     std::unique_ptr<DeviceHud> deviceHud_;
+    std::unique_ptr<Island> island_;
     std::vector<Notice> notices_;
 };
 

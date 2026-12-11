@@ -209,6 +209,7 @@ void Config::Load() {
     }
     menuBarGlass = ReadBool(path, L"MenuBar", L"Glass", true);
     deviceHud = ReadBool(path, L"MenuBar", L"DeviceHud", true);
+    island = ReadBool(path, L"MenuBar", L"Island", true);
 
     launcherHotkey = Clampi(ReadInt(path, L"Launcher", L"Hotkey", 0), 0, 1);
     missionHotkey = Clampi(ReadInt(path, L"Mission", L"Hotkey", 1), 0, 3);
@@ -361,6 +362,7 @@ bool Config::Save() const {
     }
     WriteBool(ini, L"MenuBar", L"Glass", menuBarGlass);
     WriteBool(ini, L"MenuBar", L"DeviceHud", deviceHud);
+    WriteBool(ini, L"MenuBar", L"Island", island);
 
     WriteInt(ini, L"Launcher", L"Hotkey", launcherHotkey);
     WriteInt(ini, L"Mission", L"Hotkey", missionHotkey);
