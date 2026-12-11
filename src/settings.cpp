@@ -1176,6 +1176,14 @@ void SettingsWindow::PageLauncher(ID2D1DeviceContext* dc) {
               mc::T(L"Habis screenshot, gambarnya muncul di pojok: klik buat buka, tarik ke app lain, disimpan di Pictures\\Screenshots",
                     L"After a screenshot its picture shows in the corner: click to open, drag into any app; saved in Pictures\\Screenshots"),
               c.shotThumb);
+    ToggleRow(dc, kIdW + 34, mc::T(L"Screenshot panjang (scroll)", L"Scrolling screenshot"),
+              mc::T(L"Win+Alt+S: tarik kotak di atas halaman, MacClone scroll sendiri dan gabung jadi satu gambar panjang. Esc atau gerakkan mouse untuk berhenti",
+                    L"Win+Alt+S: drag over a page and MacClone scrolls it for you into one tall picture. Esc or move the mouse to stop"),
+              c.scrollShot);
+    ToggleRow(dc, kIdW + 35, mc::T(L"Ambil warna", L"Color picker"),
+              mc::T(L"Win+Shift+C: klik titik mana saja di layar, kode warnanya (HEX) langsung tersalin",
+                    L"Win+Shift+C: click any spot on the screen and its color (HEX) is copied"),
+              c.colorPicker);
     ToggleRow(dc, kIdW + 32, mc::T(L"Riwayat clipboard", L"Clipboard history"),
               mc::T(L"Win+Alt+V: semua yang lu salin, tinggal pilih buat tempel. Cuma di memori, gak disimpan ke disk",
                     L"Win+Alt+V: everything you copied, pick one to paste. Kept in memory only, never saved to disk"),

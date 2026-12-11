@@ -75,7 +75,11 @@ protected:
     LRESULT HandleMore(UINT m, WPARAM w, LPARAM l) override;
 
 private:
-    enum : int { kIdPic = 1, kIdClose = 2 };
+public:
+    enum : int { kIdPic = 1, kIdClose = 2, kIdEdit = 3 };
+    void ClickForTest(int id) { OnClick(id); }
+
+private:
     void Place();
     void Check(); // time to leave?
     void DragOut();

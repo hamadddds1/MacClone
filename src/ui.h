@@ -105,6 +105,8 @@ void GLeaf(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c);
 void GStage(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c);
 void GCamera(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c);
 void GMic(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c);
+void GMarkup(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c);
+void GUndo(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c);
 void GDeviceKind(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c, int kind); // bt::Kind
 
 // Full-color icons -------------------------------------------------------------------------------

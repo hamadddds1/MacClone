@@ -363,6 +363,12 @@ void ShotThumb::OnClick(int id) {
         Dismiss();
         return;
     }
+    if (id == kIdEdit && !path_.empty()) {
+        const std::wstring path = path_;
+        Dismiss();
+        App::Get().OpenMarkup(path);
+        return;
+    }
     if (id == kIdPic && !path_.empty()) {
         apps::OpenAsync(path_);
         Dismiss();
@@ -394,6 +400,10 @@ void ShotThumb::OnRightClick(int id) {
             if (ole && SUCCEEDED(OleSetClipboard(data.Get()))) OleFlushClipboard();
         }
         Dismiss();
+    }));
+    items.push_back(MenuItem::Act(mc::T(L"Buramkan Bagian\u2026", L"Blur Parts\u2026"), [this, path] {
+        Dismiss();
+        App::Get().OpenMarkup(path);
     }));
     items.push_back(MenuItem::Sep());
     items.push_back(MenuItem::Act(mc::T(L"Hapus", L"Delete"), [this, path] {
@@ -445,5 +455,14 @@ void ShotThumb::DrawUI(ID2D1DeviceContext* dc) {
         FillCircle(dc, cx, cy, r, xh ? Rgba(70, 70, 74, 0.98f) : Rgba(40, 40, 44, 0.92f));
         StrokeRR(dc, xr, r, Rgba(255, 255, 255, 0.5f), 1.0f);
         GClose(dc, Inset(xr, 6.5f, 6.5f), Rgba(255, 255, 255, 0.95f));
+        // Markup (blur) at the top-right corner.
+        if (!path_.empty()) {
+            const float ex = pic.right - 2, ey = pic.top + 2, er = 11;
+            const D2D1_RECT_F mr = D2D1::RectF(ex - er, ey - er, ex + er, ey + er);
+            const bool mh = HitArea(kIdEdit, mr);
+            FillCircle(dc, ex, ey, er, mh ? Rgba(70, 70, 74, 0.98f) : Rgba(40, 40, 44, 0.92f));
+            StrokeRR(dc, mr, er, Rgba(255, 255, 255, 0.5f), 1.0f);
+            GMarkup(dc, Inset(mr, 5.0f, 5.0f), Rgba(255, 255, 255, 0.95f));
+        }
     }
 }

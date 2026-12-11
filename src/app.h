@@ -42,6 +42,7 @@ class AppBarSlot;
 class UpdateCard;
 class DeviceHud;
 class Island;
+class Markup;
 
 struct Notice {
     std::wstring title, body;
@@ -126,6 +127,18 @@ public:
     void StartLiveText();
     // A music shortcut: 0 play/pause, 1 previous, 2 next. Goes to the app MacClone controls.
     void MusicKey(int which);
+    // Scrolling screenshot (Win+Alt+S): drag over part of a window; it is scrolled and joined.
+    void StartScrollShot();
+    void OnScrollShot(IconPixels* px);
+    // Colour picker (Win+Shift+C): click any pixel; its HEX code is copied.
+    void StartColorPicker();
+    bool OnColorPicked(COLORREF c); // copies its HEX code and says so
+    // Static: "#1A2B3C" and "rgb(26, 43, 60)" for a colour.
+    static std::wstring HexColor(COLORREF c);
+    static std::wstring RgbColor(COLORREF c);
+    // Blur parts of a screenshot before sharing it.
+    void OpenMarkup(const std::wstring& path);
+    Markup* MarkupPtr() { return markup_.get(); }
     // The frozen-screen picker (made on first use), shared by Live Text, screenshots and the colour picker.
     ScreenPicker* Picker();
     // The screenshot thumbnail in the corner (null when turned off).
@@ -307,6 +320,7 @@ private:
     std::unique_ptr<QuickLook> quicklook_;
     std::unique_ptr<ScreenPicker> picker_;
     std::unique_ptr<ShotThumb> thumb_;
+    std::unique_ptr<Markup> markup_;
     std::unique_ptr<ClipPanel> clip_;
     std::unique_ptr<shot::Watcher> shotWatch_;
     std::unique_ptr<StageManager> stage_;

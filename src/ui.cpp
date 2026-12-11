@@ -1206,4 +1206,18 @@ void GMic(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c) {
     Line(dc, 8.8f, 21, 15.2f, 21, c, 1.7f);
 }
 
+void GMarkup(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c) {
+    Unit u(dc, box);
+    auto g = Poly({P(15.5f, 4.5f), P(19.5f, 8.5f), P(9, 19), P(4.5f, 19.5f), P(5, 15)}, true);
+    if (g) dc->DrawGeometry(g.Get(), B(c), 1.8f, RoundStroke());
+    Line(dc, 13, 7, 17, 11, c, 1.8f);
+}
+
+void GUndo(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c) {
+    Unit u(dc, box);
+    Arc(dc, 12.5f, 13.5f, 6.5f, -60, 160, c, 2.0f);
+    auto g = Poly({P(3.6f, 8.2f), P(6.4f, 11.8f), P(10.4f, 9.8f)}, false);
+    if (g) dc->DrawGeometry(g.Get(), B(c), 2.0f, RoundStroke());
+}
+
 } // namespace ui

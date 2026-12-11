@@ -3,7 +3,9 @@
 
 #include "apps.h"
 #include "chat.h"
+#include "markup.h"
 #include "media.h"
+#include "scrollshot.h"
 #include "player.h"
 #include "crash.h"
 #include "dock.h"
@@ -59,6 +61,8 @@ const int kHotkeyTile0 = 10; // left, right, fill, back: 10..13
 const int kHotkeyLiveText = 14;
 const int kHotkeyClip = 15;
 const int kHotkeyMusic0 = 16; // play/pause, previous, next: 16..18
+const int kHotkeyScrollShot = 19;
+const int kHotkeyColor = 20;
 const UINT_PTR kTimerPeek = 1, kTimerBench = 2, kTimerIdleTest = 3, kTimerStartBench = 4, kTimerSnapshot = 6, kTimerSelfTest = 7;
 // After a screenshot key: how long captures see MacClone, then how long until the live glass
 // takes a new picture (so it never blurs a picture of MacClone itself).
@@ -296,7 +300,7 @@ std::vector<bt::Device> TestDevices() {
 const wchar_t* kSnapStages[] = {L"desktop",        L"controlcenter",  L"calendar",       L"calendar-open",  L"logomenu",       L"appmenu",        L"launcher-search", L"spotlight-settings", L"spotlight-convert", L"launcher-chrome",
                                 L"launcher-grid",  L"settings-modules", L"settings-look", L"settings-dock",  L"settings-notify", L"settings-winanim",
                                 L"settings-system", L"settings-about", L"banner",        L"alert",          L"intro-hello",
-                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"switcher", L"quicklook-image", L"quicklook-text", L"livetext", L"shot-thumb", L"clip", L"focus", L"wallpaper", L"settings-wallpaper", L"settings-corners", L"island", L"island-player", L"island-device", L"island-power", L"bar-stats", L"bar-privacy", L"island-camera", L"calendar-events", L"music-sources", L"stage", L"widgets", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
+                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"switcher", L"quicklook-image", L"quicklook-text", L"livetext", L"shot-thumb", L"clip", L"focus", L"wallpaper", L"settings-wallpaper", L"settings-corners", L"island", L"island-player", L"island-device", L"island-power", L"bar-stats", L"bar-privacy", L"island-camera", L"calendar-events", L"music-sources", L"markup", L"stage", L"widgets", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
 
 const wchar_t* kPhaseNames[6] = {L"Dock: pointer sweeps (magnify)", L"Control Center + calendar open/close",
                                  L"Launcher grid: page slides",     L"Settings: page and module changes",
@@ -526,6 +530,8 @@ void App::Shutdown() {
         UnregisterHotKey(hwnd_, kHotkeyLiveText);
         UnregisterHotKey(hwnd_, kHotkeyClip);
         for (int i = 0; i < 3; ++i) UnregisterHotKey(hwnd_, kHotkeyMusic0 + i);
+        UnregisterHotKey(hwnd_, kHotkeyScrollShot);
+        UnregisterHotKey(hwnd_, kHotkeyColor);
         UnregisterHotKey(hwnd_, kHotkeyMission);
         DeregisterShellHookWindow(hwnd_);
     }
@@ -2461,6 +2467,138 @@ void App::SelfTestStep() {
             t.Check(logic && chips && keyFlips && media::Current().playing == before,
                     L"Music control: follows the app that plays, a picked app wins, chips pick it, the shortcut plays and pauses");
         }
+
+        // 41. Scrolling screenshot: frames of a page scrolled in steps join into the whole page, a
+        //     bar that stays at the bottom is kept once, plain areas and the moving scroll bar don't
+        //     confuse it, and the end of the page stops it.
+        {
+            const int W = 200, PH = 1200, VH = 300, FH = 20;
+            auto page = [&](int x, int y, uint8_t* p) {
+                if (y >= 400 && y < 470) { p[0] = p[1] = p[2] = 250; return; } // a plain gap
+                const uint32_t v = static_cast<uint32_t>(y * 2654435761u) ^ static_cast<uint32_t>((x / 7) * 40503u);
+                p[0] = static_cast<uint8_t>(v), p[1] = static_cast<uint8_t>(v >> 8), p[2] = static_cast<uint8_t>(v >> 16);
+            };
+            auto frame = [&](int o) {
+                IconPixels f;
+                f.w = W;
+                f.h = VH;
+                f.px.assign(static_cast<size_t>(W) * VH * 4, 255);
+                for (int y = 0; y < VH; ++y)
+                    for (int x = 0; x < W; ++x) {
+                        uint8_t* p = &f.px[(static_cast<size_t>(y) * W + x) * 4];
+                        if (x >= W - 12) { p[0] = p[1] = p[2] = (y >= o / 5 && y < o / 5 + 40) ? 90 : 200; continue; } // scroll bar
+                        if (y >= VH - FH) { p[0] = 30, p[1] = 120, p[2] = 200; continue; } // a bar that stays put
+                        page(x, o + y, p);
+                    }
+                return f;
+            };
+            scrollshot::Stitcher s;
+            int same = 0, lost = 0;
+            const int maxO = PH - (VH - FH);
+            for (int o = 0;; o = std::min(o + 95, maxO)) {
+                const auto st = s.Add(frame(o));
+                if (st == scrollshot::Stitcher::kLost) ++lost;
+                if (st == scrollshot::Stitcher::kSame && ++same >= 2) break;
+                if (lost > 0 || s.Frames() > 40) break;
+            }
+            const IconPixels all = s.Result();
+            bool body = all.w == W && all.h == PH + FH;
+            for (int y = 0; body && y < PH; ++y)
+                for (int x = 0; body && x < W - 12; ++x) {
+                    uint8_t want[4];
+                    page(x, y, want);
+                    const uint8_t* got = &all.px[(static_cast<size_t>(y) * W + x) * 4];
+                    if (got[0] != want[0] || got[1] != want[1] || got[2] != want[2]) body = false;
+                }
+            const bool footerOnce = body && all.px[(static_cast<size_t>(PH + 5) * W + 10) * 4 + 2] == 200 &&
+                                    all.px[(static_cast<size_t>(PH - 5) * W + 10) * 4 + 2] != 200;
+            const bool unrelated = scrollshot::Offset(frame(0), frame(200), 0) == 200 && scrollshot::Offset(frame(0), frame(0), 0) == 0;
+            t.lines.push_back(L"INFO  scroll stitch: lost " + std::to_wstring(lost) + L", frames " + std::to_wstring(s.Frames()) + L", " +
+                              std::to_wstring(all.w) + L"x" + std::to_wstring(all.h) + L", body " + std::to_wstring(body) + L", footer " +
+                              std::to_wstring(footerOnce) + L", offsets " + std::to_wstring(scrollshot::Offset(frame(0), frame(200), 0)) + L"/" +
+                              std::to_wstring(scrollshot::Offset(frame(0), frame(0), 0)));
+            t.Check(lost == 0 && body && footerOnce && unrelated,
+                    L"Scrolling screenshot: scrolled frames join into the whole page, a bar that stays put is kept once, the end stops it");
+        }
+
+        // 42. Screenshot markup: a blurred part can't be read and the rest is untouched; Undo brings it
+        //     back; Done saves; the thumbnail's pencil opens it; and the colour picker copies HEX.
+        {
+            IconPixels img;
+            img.w = 240;
+            img.h = 120;
+            img.px.resize(static_cast<size_t>(img.w) * img.h * 4);
+            for (int y = 0; y < img.h; ++y)
+                for (int x = 0; x < img.w; ++x) {
+                    uint8_t* p = &img.px[(static_cast<size_t>(y) * img.w + x) * 4];
+                    const uint8_t v = ((x / 2 + y / 2) & 1) ? 20 : 235; // fine black-and-white detail, like small text
+                    p[0] = p[1] = p[2] = v, p[3] = 255;
+                }
+            const IconPixels orig = img;
+            const RECT area = {60, 30, 180, 90};
+            markup::Blur(img, area);
+            auto spread = [](const IconPixels& im, RECT r) {
+                int lo = 255, hi = 0;
+                for (int y = r.top; y < r.bottom; ++y)
+                    for (int x = r.left; x < r.right; ++x) {
+                        const int v = im.px[(static_cast<size_t>(y) * im.w + x) * 4];
+                        lo = std::min(lo, v), hi = std::max(hi, v);
+                    }
+                return hi - lo;
+            };
+            bool outside = true;
+            for (int y = 0; y < img.h && outside; ++y)
+                for (int x = 0; x < img.w && outside; ++x)
+                    if ((x < area.left || x >= area.right || y < area.top || y >= area.bottom) &&
+                        memcmp(&img.px[(static_cast<size_t>(y) * img.w + x) * 4], &orig.px[(static_cast<size_t>(y) * img.w + x) * 4], 4) != 0)
+                        outside = false;
+            const bool hidden = spread(img, RECT{70, 40, 170, 80}) < 40 && spread(orig, RECT{70, 40, 170, 80}) > 200;
+            const bool names = markup::SavePath(L"C:\\a\\Shot.PNG") == L"C:\\a\\Shot.PNG" &&
+                               markup::SavePath(L"C:\\a\\photo.jpg") == L"C:\\a\\photo.png";
+
+            wchar_t tmp[MAX_PATH] = {};
+            GetTempPathW(MAX_PATH, tmp);
+            const std::wstring file = std::wstring(tmp) + L"MacClone markup test.png";
+            shot::MarkOwn(file);
+            bool flow = false, pencil = false;
+            if (shot::SavePng(orig, file)) {
+                if (!markup_) {
+                    markup_ = std::make_unique<Markup>();
+                    if (!markup_->Create()) markup_.reset();
+                }
+                if (markup_ && markup_->OpenForTest(file, orig)) {
+                    markup_->BlurForTest(area);
+                    const bool one = markup_->UndoCountForTest() == 1 && markup_->PictureForTest().px != orig.px;
+                    markup_->ClickForTest(Markup::kIdUndo);
+                    const bool back = markup_->UndoCountForTest() == 0 && markup_->PictureForTest().px == orig.px;
+                    markup_->BlurForTest(area);
+                    markup_->ClickForTest(Markup::kIdDone);
+                    ql::Preview saved;
+                    const bool wrote = ql::Load(file, 4096, saved) && saved.px.w == orig.w && saved.px.h == orig.h &&
+                                       spread(saved.px, RECT{70, 40, 170, 80}) < 40;
+                    flow = one && back && wrote;
+                }
+                if (thumb_ && markup_) {
+                    thumb_->Present(file, orig);
+                    thumb_->ClickForTest(ShotThumb::kIdEdit);
+                    pencil = markup_->IsOpen() && !thumb_->IsOpen();
+                    markup_->Close();
+                }
+                DeleteFileW(file.c_str());
+            }
+            bool color = OnColorPicked(RGB(26, 43, 60));
+            std::wstring copied;
+            if (color && OpenClipboard(hwnd_)) {
+                if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) {
+                    if (const wchar_t* s = static_cast<const wchar_t*>(GlobalLock(h))) copied = s;
+                    GlobalUnlock(h);
+                }
+                CloseClipboard();
+            }
+            color = copied == L"#1A2B3C" && RgbColor(RGB(26, 43, 60)) == L"rgb(26, 43, 60)";
+            t.Check(hidden && outside && names && flow && pencil && color,
+                    L"Screenshot markup and colour picker: blurred parts can't be read, Undo, Done saves, the pencil opens it, HEX is copied");
+        }
         SetTimer(hwnd_, kTimerSelfTest, 6500, nullptr);
         break;
     }
@@ -3054,6 +3192,91 @@ void App::RegisterHotkeys() {
         if (cfg_.musicKeys && !RegisterHotKey(hwnd_, kHotkeyMusic0 + i, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, musicKeys[i]))
             mc::Log(L"A music shortcut (Ctrl+Alt+Space, comma or period) is taken by another app");
     }
+    UnregisterHotKey(hwnd_, kHotkeyScrollShot);
+    if (cfg_.scrollShot && !RegisterHotKey(hwnd_, kHotkeyScrollShot, MOD_WIN | MOD_ALT | MOD_NOREPEAT, 'S'))
+        mc::Log(L"The scrolling screenshot shortcut (Win+Alt+S) is taken by another app");
+    UnregisterHotKey(hwnd_, kHotkeyColor);
+    if (cfg_.colorPicker && !RegisterHotKey(hwnd_, kHotkeyColor, MOD_WIN | MOD_SHIFT | MOD_NOREPEAT, 'C'))
+        mc::Log(L"The color picker shortcut (Win+Shift+C) is taken by another app");
+}
+
+std::wstring App::HexColor(COLORREF c) {
+    wchar_t b[16];
+    swprintf(b, 16, L"#%02X%02X%02X", GetRValue(c), GetGValue(c), GetBValue(c));
+    return b;
+}
+
+std::wstring App::RgbColor(COLORREF c) {
+    wchar_t b[32];
+    swprintf(b, 32, L"rgb(%d, %d, %d)", GetRValue(c), GetGValue(c), GetBValue(c));
+    return b;
+}
+
+void App::StartColorPicker() {
+    ScreenPicker* p = Picker();
+    if (!p || p->IsOpen()) return;
+    CloseTransientPanels();
+    p->Start(ScreenPicker::Mode::Color, mc::T(L"Klik untuk salin warnanya  \u00B7  Esc untuk batal", L"Click to copy a color  \u00B7  Esc to cancel"),
+             [this](const ScreenPicker::Pick& pick) {
+                 if (pick.ok) OnColorPicked(pick.color);
+             });
+}
+
+bool App::OnColorPicked(COLORREF c) {
+    const std::wstring hex = HexColor(c);
+    if (!mc::CopyToClipboard(hwnd_, hex)) {
+        Toast(mc::T(L"Ambil Warna", L"Color Picker"), mc::T(L"Clipboard sedang dipakai app lain. Coba lagi.", L"Another app is holding the clipboard. Try again."));
+        return false;
+    }
+    Toast(mc::T(L"Warna Disalin", L"Color Copied"), hex + L"  \u00B7  " + RgbColor(c));
+    return true;
+}
+
+void App::StartScrollShot() {
+    ScreenPicker* p = Picker();
+    if (!p || p->IsOpen() || scrollshot::Busy()) return;
+    CloseTransientPanels();
+    p->Start(ScreenPicker::Mode::Region,
+             mc::T(L"Tarik kotak di atas bagian yang mau di-scroll  \u00B7  Esc atau gerakkan mouse untuk berhenti",
+                   L"Drag over the part to scroll and capture  \u00B7  Esc or move the mouse to stop"),
+             [this](const ScreenPicker::Pick& pick) {
+                 if (pick.ok) scrollshot::Start(pick.screen, hwnd_, WM_MC_SCROLLSHOT);
+             });
+}
+
+void App::OnScrollShot(IconPixels* px) {
+    std::unique_ptr<IconPixels> own(px);
+    if (!px || px->Empty()) {
+        Toast(mc::T(L"Screenshot", L"Screenshot"), mc::T(L"Gagal mengambil layar.", L"Couldn't capture the screen."));
+        return;
+    }
+    const std::wstring folder = shot::Folder();
+    if (folder.empty()) return;
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    const std::wstring path = shot::FreePath(folder, t);
+    shot::MarkOwn(path);
+    if (!shot::SavePng(*px, path)) {
+        Toast(mc::T(L"Screenshot", L"Screenshot"), mc::T(L"Gagal menyimpan screenshot.", L"Couldn't save the screenshot."));
+        return;
+    }
+    mc::Log(L"Scrolling screenshot saved as %s", path.c_str());
+    // The thumbnail shows the top of a tall shot, so it stays a picture and not a thin line.
+    IconPixels top = px->h > px->w * 3 / 2 ? capture::Crop(*px, RECT{0, 0, px->w, px->w * 6 / 5}) : *px;
+    if (thumb_ && !game_) thumb_->Present(path, clip::Shrink(top, 640));
+    else Toast(mc::T(L"Screenshot Disimpan", L"Screenshot Saved"), path);
+}
+
+void App::OpenMarkup(const std::wstring& path) {
+    if (!markup_) {
+        markup_ = std::make_unique<Markup>();
+        if (!markup_->Create()) {
+            markup_.reset();
+            return;
+        }
+    }
+    if (!markup_->Open(path))
+        Toast(L"Markup", mc::T(L"Gambar ini tidak bisa dibuka.", L"This picture can't be opened."));
 }
 
 void App::SetStageManager(bool on) {
@@ -3391,9 +3614,16 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
             StartLiveText();
         else if (w >= static_cast<WPARAM>(kHotkeyMusic0) && w < static_cast<WPARAM>(kHotkeyMusic0 + 3))
             MusicKey(static_cast<int>(w - kHotkeyMusic0));
+        else if (w == kHotkeyScrollShot && !game_)
+            StartScrollShot();
+        else if (w == kHotkeyColor && !game_)
+            StartColorPicker();
         return 0;
     case WM_MC_SHOT:
         OnShotReady(reinterpret_cast<shot::Ready*>(l));
+        return 0;
+    case WM_MC_SCROLLSHOT:
+        OnScrollShot(reinterpret_cast<IconPixels*>(l));
         return 0;
     case WM_CLIPBOARDUPDATE:
         OnClipboardChanged();
@@ -4248,6 +4478,26 @@ void App::SnapshotStep() {
     }
     if (st == L"chat-empty") OpenChat();
     if ((st == L"player" || st == L"light-player") && !MusicOpen()) ToggleMusic(false);
+    if (st == L"markup") {
+        if (!markup_) {
+            markup_ = std::make_unique<Markup>();
+            if (!markup_->Create()) markup_.reset();
+        }
+        if (markup_) {
+            IconPixels pic = wall::RenderSky(1280, 720, 17 * 60 + 40);
+            // A made-up chat line to blur: dark bars where the text would be.
+            for (int y = 300; y < 420; ++y)
+                for (int x = 360; x < 920; ++x) {
+                    uint8_t* p = &pic.px[(static_cast<size_t>(y) * pic.w + x) * 4];
+                    const bool ink = (y % 40) < 16 && ((x / 9) % 5) != 0 && y < 410;
+                    const uint8_t v = ink ? 40 : 245;
+                    p[0] = p[1] = p[2] = v;
+                }
+            markup_->OpenForTest(L"", pic);
+            markup_->BlurForTest(RECT{360, 300, 920, 340});
+            markup_->ShowDragForTest(240, 230, 520, 290);
+        }
+    }
     if (st == L"music-sources") {
         media::SetTestSources({{L"Spotify.exe", true}, {L"chrome", false}, {L"Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic", false}});
         if (!MusicOpen()) ToggleMusic(false);

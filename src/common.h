@@ -62,7 +62,8 @@ enum : UINT {
     WM_MC_SHOT,                    // a new screenshot file (lParam: shot::Ready*, receiver deletes)
     WM_MC_PRIVACY,                 // apps using the camera or microphone changed (privacy.h)
     WM_MC_CALENDAR,                // calendar links were read (ical.h)
-    WM_MC_ACCENT,                  // the wallpaper's accent color is ready (wParam: 0xRRGGBB or -1)
+    WM_MC_ACCENT,
+    WM_MC_SCROLLSHOT,              // a scrolling screenshot is done (lParam: IconPixels*, the receiver deletes it)                  // the wallpaper's accent color is ready (wParam: 0xRRGGBB or -1)
 };
 
 // Commands sent between MacClone processes (wParam of WM_MC_COMMAND).

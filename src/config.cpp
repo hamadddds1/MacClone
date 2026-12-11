@@ -224,6 +224,8 @@ void Config::Load() {
     tileKeys = ReadBool(path, L"Tiling", L"Keys", true);
     liveText = ReadBool(path, L"LiveText", L"On", true);
     shotThumb = ReadBool(path, L"Screenshots", L"Thumbnail", true);
+    scrollShot = ReadBool(path, L"Screenshots", L"Scrolling", true);
+    colorPicker = ReadBool(path, L"ColorPicker", L"On", true);
     clipHistory = ReadBool(path, L"Clipboard", L"History", true);
     musicKeys = ReadBool(path, L"Music", L"Hotkeys", true);
     focusMode = Clampi(ReadInt(path, L"Focus", L"Mode", 0), 0, 4);
@@ -383,6 +385,8 @@ bool Config::Save() const {
     WriteBool(ini, L"Tiling", L"Keys", tileKeys);
     WriteBool(ini, L"LiveText", L"On", liveText);
     WriteBool(ini, L"Screenshots", L"Thumbnail", shotThumb);
+    WriteBool(ini, L"Screenshots", L"Scrolling", scrollShot);
+    WriteBool(ini, L"ColorPicker", L"On", colorPicker);
     WriteBool(ini, L"Clipboard", L"History", clipHistory);
     WriteBool(ini, L"Music", L"Hotkeys", musicKeys);
     WriteInt(ini, L"Focus", L"Mode", focusMode);
