@@ -29,6 +29,7 @@ protected:
     void OnClick(int id) override;
     void OnHover(int id) override;
     void TickUI(double now, float dt) override;
+    bool ExtraAnimating() override;
     LRESULT HandleMore(UINT m, WPARAM w, LPARAM l) override;
 
 private:
@@ -63,6 +64,10 @@ private:
     glass::Cache cache_;
     std::map<int, D2D1_RECT_F> itemRects_; // where each bar item was drawn, for menus to open under
     POINT MenuAnchor(int id, float fallbackX) const;
+    // Status icons: each remembers its last state, and a change makes it pop (scale with a bounce).
+    float Pop(int key, int state);
+    std::map<int, int> iconState_;
+    bool wifiJoining_ = false;
 };
 
 // Ids of the menu bar's parts.

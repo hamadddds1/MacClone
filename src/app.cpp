@@ -228,7 +228,7 @@ std::vector<bt::Device> TestDevices() {
 const wchar_t* kSnapStages[] = {L"desktop",        L"controlcenter",  L"calendar",       L"logomenu",       L"appmenu",        L"launcher-search", L"launcher-chrome",
                                 L"launcher-grid",  L"settings-modules", L"settings-look", L"settings-dock",  L"settings-notify", L"settings-winanim",
                                 L"settings-system", L"settings-about", L"banner",        L"alert",          L"intro-hello",
-                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"bt-hud", L"bt-hud-off", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
+                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
 
 const wchar_t* kPhaseNames[6] = {L"Dock: pointer sweeps (magnify)", L"Control Center + calendar open/close",
                                  L"Launcher grid: page slides",     L"Settings: page and module changes",
@@ -2038,7 +2038,37 @@ void App::SnapshotStep() {
             bt::PushTestChange(c);
         }
     }
+    if (st.rfind(L"bar-", 0) == 0) {
+        // The menu bar's status icons: a calm state, a change caught mid-pop, Wi-Fi joining, and
+        // headphones with the charger in.
+        sys::Status s;
+        s.hasBattery = s.wifiAdapter = s.wifiOn = s.wifiConnected = s.hasAudio = true;
+        s.battery = 0.64f;
+        s.wifiBars = 3;
+        s.volume = 0.7f;
+        s.ssid = L"Rumah";
+        sys::SetTestStatus(&s);
+        bt::SetTestDevices({});
+        if (bar_) bar_->OnStatus();
+        if (st == L"bar-pop" || st == L"bar-joining" || st == L"bar-phones") {
+            if (st == L"bar-pop") s.charging = s.muted = true;
+            if (st == L"bar-joining") {
+                s.wifiConnected = false;
+                s.wifiConnecting = true;
+            }
+            if (st == L"bar-phones") {
+                s.charging = true;
+                bt::SetTestDevices(TestDevices()); // AirPods connected: sound goes to headphones
+            }
+            // The stage before drew the calm state; this changes it.
+            sys::SetTestStatus(&s);
+            if (bar_) bar_->OnStatus();
+            SetTimer(hwnd_, kTimerSnapshot, st == L"bar-pop" ? 90 : 1600, nullptr);
+            return;
+        }
+    }
     if (st == L"perf") {
+        sys::SetTestStatus(nullptr);
         cfg_.modPerfOverlay = true;
         ApplyModules();
     }

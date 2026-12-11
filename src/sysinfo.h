@@ -23,6 +23,7 @@ struct Status {
     bool wifiAdapter = false;
     bool wifiOn = false;
     bool wifiConnected = false;
+    bool wifiConnecting = false; // joining a network right now
     int wifiBars = 0;
     std::wstring ssid;
     bool ethernet = false;
@@ -37,6 +38,8 @@ struct Status {
 void Start(HWND notify);
 void Stop();
 Status Get();
+// Test hook: Get() returns this status instead of the real one (nullptr: back to the real one).
+void SetTestStatus(const Status* s);
 // Re-reads everything now (cheap).
 void Refresh();
 // Re-reads only the battery and power source (on Windows' power events). Returns true if changed.

@@ -549,10 +549,12 @@ void GVolume(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c, flo
         Line(dc, 21, 9, 15.5f, 15, c, 1.8f);
         return;
     }
-    const D2D1_COLOR_F dim = Alpha(c, 0.3f);
-    Arc(dc, 12, 12, 3.6f, -45, 45, level > 0.01f ? c : dim, 1.8f);
-    Arc(dc, 12, 12, 6.8f, -45, 45, level > 0.34f ? c : dim, 1.8f);
-    Arc(dc, 12, 12, 10.0f, -45, 45, level > 0.67f ? c : dim, 1.8f);
+    // Each wave fades in over a short stretch of the level, so a level that glides lights them smoothly.
+    const float from[3] = {0.0f, 0.30f, 0.62f}, radii[3] = {3.6f, 6.8f, 10.0f};
+    for (int i = 0; i < 3; ++i) {
+        const float f = std::clamp((level - from[i]) / 0.08f, 0.0f, 1.0f);
+        Arc(dc, 12, 12, radii[i], -45, 45, Alpha(c, c.a * (0.3f + 0.7f * f)), 1.8f);
+    }
 }
 
 void GControlCenter(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c) {

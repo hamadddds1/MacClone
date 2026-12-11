@@ -16,6 +16,7 @@
 
 #include "sysinfo.h"
 
+#include <atomic>
 #include <bluetoothapis.h>
 #include <endpointvolume.h>
 #include <iphlpapi.h>
@@ -107,8 +108,25 @@ HANDLE g_wlan = nullptr;
 GUID g_wlanIf = {};
 bool g_haveIf = false;
 
+std::atomic<bool> g_joining{false};
+std::atomic<double> g_joinSince{0};
+
 void WINAPI WlanNotify(PWLAN_NOTIFICATION_DATA d, PVOID) {
     if (!d || !g_notify) return;
+    if (d->NotificationSource == WLAN_NOTIFICATION_SOURCE_ACM) {
+        // Joining a network: the menu bar's Wi-Fi icon sweeps until it is in (or it failed).
+        switch (d->NotificationCode) {
+        case wlan_notification_acm_connection_start:
+            g_joining = true;
+            g_joinSince = mc::Now();
+            break;
+        case wlan_notification_acm_connection_complete:
+        case wlan_notification_acm_connection_attempt_fail:
+        case wlan_notification_acm_disconnected:
+        case wlan_notification_acm_interface_removal: g_joining = false; break;
+        default: break;
+        }
+    }
     if (d->NotificationSource == WLAN_NOTIFICATION_SOURCE_ACM &&
         d->NotificationCode == wlan_notification_acm_scan_complete)
         PostMessageW(g_notify, WM_MC_NETWORKS, 0, 0);
@@ -445,9 +463,22 @@ bool RefreshPower() {
     return true;
 }
 
+bool g_useTest = false;
+Status g_testStatus;
+
+void SetTestStatus(const Status* s) {
+    std::lock_guard<std::mutex> lock(g_mu);
+    g_useTest = s != nullptr;
+    if (s) g_testStatus = *s;
+}
+
 Status Get() {
     std::lock_guard<std::mutex> lock(g_mu);
-    return g_status;
+    if (g_useTest) return g_testStatus;
+    Status s = g_status;
+    // A join that never reported back stops counting after 30 seconds.
+    s.wifiConnecting = g_joining && mc::Now() - g_joinSince < 30.0;
+    return s;
 }
 
 void SetVolume(float v) {

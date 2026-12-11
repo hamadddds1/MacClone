@@ -1,4 +1,5 @@
 #include "menubar.h"
+#include "bt.h"
 
 #include "apps.h"
 #include "settings.h"
@@ -201,6 +202,30 @@ void MenuBar::ScheduleClock() {
 
 void MenuBar::TickUI(double, float) {}
 
+bool MenuBar::ExtraAnimating() { return wifiJoining_ && !suppressed_ && Visible(); }
+
+float MenuBar::Pop(int key, int state) {
+    auto it = iconState_.find(key);
+    if (it == iconState_.end()) {
+        iconState_[key] = state;
+        return 1.0f;
+    }
+    if (it->second != state) {
+        it->second = state;
+        if (!App::Get().Cfg().reduceMotion) SetSpring(key, 0.72f);
+    }
+    return Spring(key, 1.0f, 18.0f, 0.45f);
+}
+
+namespace {
+// A glyph box grown or shrunk around its center.
+D2D1_RECT_F Scaled(const D2D1_RECT_F& r, float k) {
+    const float cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2, hw = (r.right - r.left) / 2 * k, hh = (r.bottom - r.top) / 2 * k;
+    return D2D1::RectF(cx - hw, cy - hh, cx + hw, cy + hh);
+}
+const int kPopVolume = 80001, kPopBattery = 80002, kPopWifi = 80003, kLvlVolume = 80011, kLvlBattery = 80012, kLvlWifi = 80013;
+} // namespace
+
 LRESULT MenuBar::HandleMore(UINT m, WPARAM w, LPARAM l) {
     if (m == WM_TIMER && w == kClockTimer) {
         const std::wstring c = ClockText();
@@ -291,23 +316,41 @@ void MenuBar::DrawUI(ID2D1DeviceContext* dc) {
         const D2D1_RECT_F r = slot(kBarSearch, 28);
         GSearch(dc, D2D1::RectF(r.left + 6, 5, r.left + 22, 21), fg);
     }
+    // The status icons move like the Mac's: levels glide to their new value, and a change of state
+    // (muted, headphones, charging, Wi-Fi joined or lost) makes the icon pop.
     if (c.showVolume && st.hasAudio) {
         const D2D1_RECT_F r = slot(kBarVolume, 30);
-        GVolume(dc, D2D1::RectF(r.left + 6, 4, r.left + 24, 22), fg, st.volume, st.muted || st.volume < 0.005f);
+        const bool muted = st.muted || st.volume < 0.005f;
+        const bool phones = bt::OutputIsBluetooth();
+        const float k = Pop(kPopVolume, (muted ? 1 : 0) | (phones ? 2 : 0));
+        const D2D1_RECT_F g = Scaled(D2D1::RectF(r.left + 6, 4, r.left + 24, 22), k);
+        if (phones) {
+            GHeadphones(dc, Inset(g, 1, 1), muted ? Alpha(fg, 0.45f) : fg);
+        } else {
+            const float lvl = Spring(kLvlVolume, st.volume, 20.0f, 1.0f);
+            GVolume(dc, g, fg, lvl, muted);
+        }
     }
     if (c.showBattery && st.hasBattery) {
         const std::wstring pct = std::to_wstring(static_cast<int>(st.battery * 100 + 0.5f)) + L"%";
         const float tw = Measure(pct, 12.5f).width;
         const D2D1_RECT_F r = slot(kBarBattery, tw + 40);
         Text(dc, pct, D2D1::RectF(r.left + 7, 0, r.left + 9 + tw, H), 12.5f, fg);
-        GBattery(dc, D2D1::RectF(r.right - 30, 3, r.right - 6, 23), fg, st.battery, st.charging);
+        const float k = Pop(kPopBattery, st.charging ? 1 : 0);
+        const float lvl = Spring(kLvlBattery, st.battery, 8.0f, 1.0f);
+        GBattery(dc, Scaled(D2D1::RectF(r.right - 30, 3, r.right - 6, 23), k), fg, lvl, st.charging);
     }
     if (c.showWifi) {
         const D2D1_RECT_F r = slot(kBarWifi, 30);
-        const D2D1_RECT_F g = D2D1::RectF(r.left + 6, 4, r.left + 24, 22);
-        if (st.ethernet && !st.wifiConnected) GEthernet(dc, g, fg);
-        else if (!st.wifiAdapter) GWifi(dc, g, Alpha(fg, 0.5f), -1);
-        else GWifi(dc, g, fg, !st.wifiOn ? -1 : st.wifiConnected ? st.wifiBars : 0);
+        const int state = st.ethernet && !st.wifiConnected ? 1 : !st.wifiAdapter ? 2 : !st.wifiOn ? 3 : st.wifiConnected ? 4 : 5;
+        const float k = Pop(kPopWifi, state);
+        const D2D1_RECT_F g = Scaled(D2D1::RectF(r.left + 6, 4, r.left + 24, 22), k);
+        wifiJoining_ = st.wifiConnecting && st.wifiOn && !App::Get().Cfg().reduceMotion;
+        if (state == 1) GEthernet(dc, g, fg);
+        else if (state == 2) GWifi(dc, g, Alpha(fg, 0.5f), -1);
+        else if (state == 3) GWifiLevel(dc, g, fg, 0, -1, true);
+        else if (wifiJoining_) GWifiLevel(dc, g, fg, 0, std::fmod(static_cast<float>(FrameTime()) * 0.9f, 1.0f), false);
+        else GWifiLevel(dc, g, fg, Spring(kLvlWifi, st.wifiConnected ? static_cast<float>(st.wifiBars) : 0.0f, 12.0f, 1.0f), -1, false);
     }
     {
         const D2D1_RECT_F r = slot(kBarTray, 24);
