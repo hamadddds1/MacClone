@@ -2,6 +2,7 @@
 #include "app.h"
 #include "apps.h"
 #include "dock.h"
+#include "quicklook.h"
 
 #include <algorithm>
 #include <atomic>
@@ -12,12 +13,15 @@ using namespace ui;
 
 namespace switcher {
 namespace {
-std::atomic<HWND> g_target{nullptr};
+std::atomic<HWND> g_target{nullptr};   // the app switcher
+std::atomic<HWND> g_qlTarget{nullptr}; // Quick Look
+std::atomic<bool> g_qlOpen{false};
 std::atomic<bool> g_blocked{false};
 std::thread g_thread;
 std::atomic<DWORD> g_threadId{0};
 bool g_active = false;  // hook thread only
 bool g_altDown = false; // hook thread only: Alt as the keys said (some systems leave LLKHF_ALTDOWN off)
+bool g_spaceHeld = false; // hook thread only: a Space that Quick Look took
 
 bool IsAlt(DWORD vk) { return vk == VK_MENU || vk == VK_LMENU || vk == VK_RMENU; }
 
@@ -25,6 +29,23 @@ LRESULT CALLBACK Proc(int code, WPARAM w, LPARAM l) {
     if (code == HC_ACTION) {
         const auto* k = reinterpret_cast<const KBDLLHOOKSTRUCT*>(l);
         HWND target = g_target.load();
+        HWND ql = g_qlTarget.load();
+        if (!(k->flags & LLKHF_INJECTED) && ql && !g_active && !IsAlt(k->vkCode)) {
+            const bool down = w == WM_KEYDOWN || w == WM_SYSKEYDOWN;
+            const bool open = g_qlOpen.load();
+            const bool mods = g_altDown || (GetAsyncKeyState(VK_CONTROL) & 0x8000) || (GetAsyncKeyState(VK_SHIFT) & 0x8000) ||
+                              (GetAsyncKeyState(VK_LWIN) & 0x8000) || (GetAsyncKeyState(VK_RWIN) & 0x8000);
+            // Only a plain Space in Explorer's file list is looked at (and only then is the focus checked).
+            const bool explorer = !open && k->vkCode == VK_SPACE && down && !mods && !g_spaceHeld && !IsHungAppWindow(ql) &&
+                                  ql::ExplorerFocused(GetForegroundWindow());
+            switch (QuickLookKey(g_spaceHeld, open, k->vkCode, down, mods, explorer)) {
+            case QlAction::Toggle: PostMessageW(ql, kMsgQuickLook, 0, 0); return 1;
+            case QlAction::Close: PostMessageW(ql, kMsgQuickLookClose, 0, 0); return 1;
+            case QlAction::Nav: PostMessageW(ql, kMsgQuickLookNav, 0, 0); break; // Explorer moves its selection as usual
+            case QlAction::Swallow: return 1;
+            case QlAction::Pass: break;
+            }
+        }
         if (!(k->flags & LLKHF_INJECTED) && target) {
             const bool down = w == WM_KEYDOWN || w == WM_SYSKEYDOWN;
             if (IsAlt(k->vkCode)) g_altDown = down;
@@ -82,8 +103,29 @@ Action KeyAction(bool& active, DWORD vk, bool down, bool alt, bool shift, bool c
     return Action::Pass;
 }
 
-bool Install(HWND target) {
-    g_target = target;
+QlAction QuickLookKey(bool& spaceHeld, bool open, DWORD vk, bool down, bool mods, bool explorer) {
+    if (vk == VK_SPACE) {
+        if (!down) {
+            if (!spaceHeld) return QlAction::Pass;
+            spaceHeld = false;
+            return QlAction::Swallow;
+        }
+        if (spaceHeld) return QlAction::Swallow; // the key repeating while held
+        if (!mods && (open || explorer)) {
+            spaceHeld = true;
+            return QlAction::Toggle;
+        }
+        return QlAction::Pass;
+    }
+    if (!open || !down) return QlAction::Pass;
+    if (vk == VK_ESCAPE) return QlAction::Close;
+    if (vk == VK_UP || vk == VK_DOWN || vk == VK_LEFT || vk == VK_RIGHT || vk == VK_HOME || vk == VK_END || vk == VK_PRIOR || vk == VK_NEXT)
+        return QlAction::Nav;
+    return QlAction::Pass;
+}
+
+namespace {
+bool StartThread() {
     if (g_thread.joinable()) return true;
     HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     std::atomic<bool> ok{false};
@@ -104,19 +146,49 @@ bool Install(HWND target) {
     CloseHandle(ready);
     if (!ok) {
         g_thread.join();
-        g_target = nullptr;
-        mc::Log(L"App switcher: keyboard hook refused; Windows' Alt+Tab stays");
+        mc::Log(L"Keyboard hook refused; Windows' Alt+Tab and Space stay as they are");
         return false;
     }
     return true;
 }
 
-void Uninstall() {
-    g_target = nullptr;
+void StopThread() {
     if (!g_thread.joinable()) return;
     PostThreadMessageW(g_threadId, WM_QUIT, 0, 0);
     g_thread.join();
 }
+
+// One hook serves both; it runs while either wants it.
+bool Update() {
+    if (!g_target.load() && !g_qlTarget.load()) {
+        StopThread();
+        return true;
+    }
+    return StartThread();
+}
+} // namespace
+
+bool Install(HWND target) {
+    g_target = target;
+    if (Update()) return true;
+    g_target = nullptr;
+    return false;
+}
+
+void Uninstall() {
+    g_target = nullptr;
+    Update();
+}
+
+bool SetQuickLookTarget(HWND target) {
+    g_qlTarget = target;
+    if (!target) g_qlOpen = false;
+    if (Update()) return true;
+    g_qlTarget = nullptr;
+    return false;
+}
+
+void SetQuickLookOpen(bool open) { g_qlOpen = open; }
 
 bool Installed() { return g_thread.joinable(); }
 void SetBlocked(bool blocked) { g_blocked = blocked; }
@@ -130,9 +202,7 @@ const UINT_PTR kTimerReveal = 1;
 const UINT kRevealMs = 130;
 } // namespace
 
-AppSwitcher::~AppSwitcher() {
-    if (switcher::Installed()) switcher::Uninstall();
-}
+AppSwitcher::~AppSwitcher() { switcher::Uninstall(); }
 
 bool AppSwitcher::Create() {
     if (!CreateWindowFor(L"MacClone.Switcher", WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, WS_POPUP, nullptr,

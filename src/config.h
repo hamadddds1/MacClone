@@ -76,7 +76,8 @@ struct Config {
     int launcherHotkey = 0;      // 0 Alt+Space, 1 Ctrl+Space
     int missionHotkey = 1;       // Mission Control: 0 off, 1 Ctrl+Alt+Up, 2 F3, 3 Ctrl+Up
     bool calculator = true;
-    bool switcher = true;        // Mac-style Alt+Tab (big app icons); games keep Windows' own
+    bool switcher = true;
+    bool quickLook = true;       // Space in File Explorer previews the selected file        // Mac-style Alt+Tab (big app icons); games keep Windows' own
     bool spotlightFiles = true;  // the search also finds files in the user's folders
 
     // Window animations (off until the user turns them on after a warning)

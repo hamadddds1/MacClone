@@ -49,6 +49,8 @@ std::wstring IconSourceForEntry(const std::wstring& entry);
 bool LoadIcon(const std::wstring& parsingName, int px, IconPixels& out);
 // An icon handle's pixels (premultiplied BGRA); the handle stays the caller's.
 bool PixelsFromIcon(HICON icon, IconPixels& out);
+// A bitmap's pixels (premultiplied BGRA); the bitmap stays the caller's.
+bool PixelsFromBitmap(HBITMAP bmp, IconPixels& out);
 
 // Starts an entry on a background thread so nothing ever stalls.
 void LaunchAsync(const std::wstring& entry);

@@ -199,6 +199,7 @@ std::wstring ShortcutTarget(const std::wstring& lnk) { return ResolveShortcut(ln
 
 
 bool PixelsFromIcon(HICON icon, IconPixels& out) { return icon && HIconToPixels(icon, out); }
+bool PixelsFromBitmap(HBITMAP bmp, IconPixels& out) { return bmp && HBitmapToPixels(bmp, out); }
 
 bool IsOwnWindow(HWND h) {
     wchar_t cls[64] = {};

@@ -211,6 +211,7 @@ void Config::Load() {
     calculator = ReadBool(path, L"Launcher", L"Calculator", true);
     spotlightFiles = ReadBool(path, L"Launcher", L"Files", true);
     switcher = ReadBool(path, L"Switcher", L"On", true);
+    quickLook = ReadBool(path, L"QuickLook", L"On", true);
 
     winAnim = ReadBool(path, L"WindowAnimation", L"Enabled", false);
     winAnimWarned = ReadBool(path, L"WindowAnimation", L"Warned", false);
@@ -337,6 +338,7 @@ bool Config::Save() const {
     WriteBool(ini, L"Launcher", L"Calculator", calculator);
     WriteBool(ini, L"Launcher", L"Files", spotlightFiles);
     WriteBool(ini, L"Switcher", L"On", switcher);
+    WriteBool(ini, L"QuickLook", L"On", quickLook);
 
     WriteBool(ini, L"WindowAnimation", L"Enabled", winAnim);
     WriteBool(ini, L"WindowAnimation", L"Warned", winAnimWarned);

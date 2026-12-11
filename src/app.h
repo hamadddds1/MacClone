@@ -13,6 +13,7 @@ class CalendarPanel;
 class Launcher;
 class MissionControl;
 class AppSwitcher;
+class QuickLook;
 class SettingsWindow;
 class ChatWindow;
 class MusicPanel;
@@ -232,6 +233,7 @@ private:
     std::unique_ptr<Launcher> launcher_;
     std::unique_ptr<MissionControl> mission_;
     std::unique_ptr<AppSwitcher> switcher_;
+    std::unique_ptr<QuickLook> quicklook_;
     std::unique_ptr<SettingsWindow> settings_;
     std::unique_ptr<ChatWindow> chat_;
     std::unique_ptr<MusicPanel> music_; // made the first time it opens

@@ -15,13 +15,19 @@ namespace switcher {
 // What the hook does with a key, given whether a switch is under way (updated in place).
 enum class Action { Pass, Next, Back, Commit, Cancel, Swallow };
 Action KeyAction(bool& active, DWORD vk, bool down, bool alt, bool shift, bool ctrl);
-// Starts or stops the hook; key events go to `target` as the messages below.
+// What the hook does with a key for Quick Look (Space in File Explorer).
+enum class QlAction { Pass, Toggle, Close, Nav, Swallow };
+QlAction QuickLookKey(bool& spaceHeld, bool open, DWORD vk, bool down, bool mods, bool explorer);
+// Starts or stops the switcher's keys; they go to `target` as the messages below. The hook runs
+// while the switcher or Quick Look wants it.
 bool Install(HWND target);
 void Uninstall();
+bool SetQuickLookTarget(HWND target);
+void SetQuickLookOpen(bool open);
 bool Installed();
 // While a game is in front, Alt+Tab stays Windows' own.
 void SetBlocked(bool blocked);
-enum : UINT { kMsgNext = WM_APP + 0x3C0, kMsgCommit, kMsgCancel };
+enum : UINT { kMsgNext = WM_APP + 0x3C0, kMsgCommit, kMsgCancel, kMsgQuickLook, kMsgQuickLookClose, kMsgQuickLookNav };
 } // namespace switcher
 
 class AppSwitcher : public ImmSurface {

@@ -24,6 +24,7 @@
 #include "spotlight.h"
 #include "mission.h"
 #include "switcher.h"
+#include "quicklook.h"
 
 #include <dbt.h>
 #include <psapi.h>
@@ -239,7 +240,7 @@ std::vector<bt::Device> TestDevices() {
 const wchar_t* kSnapStages[] = {L"desktop",        L"controlcenter",  L"calendar",       L"calendar-open",  L"logomenu",       L"appmenu",        L"launcher-search", L"spotlight-settings", L"spotlight-convert", L"launcher-chrome",
                                 L"launcher-grid",  L"settings-modules", L"settings-look", L"settings-dock",  L"settings-notify", L"settings-winanim",
                                 L"settings-system", L"settings-about", L"banner",        L"alert",          L"intro-hello",
-                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"switcher", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
+                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"switcher", L"quicklook-image", L"quicklook-text", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
 
 const wchar_t* kPhaseNames[6] = {L"Dock: pointer sweeps (magnify)", L"Control Center + calendar open/close",
                                  L"Launcher grid: page slides",     L"Settings: page and module changes",
@@ -494,6 +495,7 @@ void App::Shutdown() {
     launcher_.reset();
     mission_.reset();
     switcher_.reset();
+    quicklook_.reset();
     cal_.reset();
     cc_.reset();
     dock_.reset();
@@ -547,6 +549,12 @@ void App::ApplyModules() {
         if (!switcher_->Create()) switcher_.reset();
     } else if (!cfg_.switcher && switcher_) {
         switcher_.reset();
+    }
+    if (cfg_.quickLook && !quicklook_) {
+        quicklook_ = std::make_unique<QuickLook>();
+        if (!quicklook_->Create()) quicklook_.reset();
+    } else if (!cfg_.quickLook && quicklook_) {
+        quicklook_.reset();
     }
     if (cfg_.modNotifications && !banner_) {
         banner_ = std::make_unique<Banner>();
@@ -943,6 +951,48 @@ bool MakeShortcut(const std::wstring& lnk, const std::wstring& target) {
     return SUCCEEDED(link.As(&file)) && SUCCEEDED(file->Save(lnk.c_str(), TRUE));
 }
 
+// A picture file for tests: a soft diagonal gradient (24-bit BMP).
+bool WriteTestBmp(const std::wstring& path, int w, int h) {
+    const int stride = (w * 3 + 3) & ~3;
+    BITMAPFILEHEADER fh = {};
+    BITMAPINFOHEADER ih = {};
+    ih.biSize = sizeof(ih);
+    ih.biWidth = w;
+    ih.biHeight = h;
+    ih.biPlanes = 1;
+    ih.biBitCount = 24;
+    ih.biSizeImage = stride * h;
+    fh.bfType = 0x4D42;
+    fh.bfOffBits = sizeof(fh) + sizeof(ih);
+    fh.bfSize = fh.bfOffBits + ih.biSizeImage;
+    std::vector<uint8_t> px(ih.biSizeImage, 0);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            uint8_t* p = &px[static_cast<size_t>(y) * stride + x * 3];
+            const float u = static_cast<float>(x) / w, v = static_cast<float>(y) / h;
+            p[0] = static_cast<uint8_t>(120 + 120 * v);     // blue
+            p[1] = static_cast<uint8_t>(90 + 100 * u);      // green
+            p[2] = static_cast<uint8_t>(240 - 140 * u * v); // red
+        }
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    DWORD n = 0;
+    WriteFile(f, &fh, sizeof(fh), &n, nullptr);
+    WriteFile(f, &ih, sizeof(ih), &n, nullptr);
+    WriteFile(f, px.data(), static_cast<DWORD>(px.size()), &n, nullptr);
+    CloseHandle(f);
+    return true;
+}
+
+bool WriteTestText(const std::wstring& path, const std::string& utf8) {
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    DWORD n = 0;
+    WriteFile(f, utf8.data(), static_cast<DWORD>(utf8.size()), &n, nullptr);
+    CloseHandle(f);
+    return true;
+}
+
 void DeleteTree(const std::wstring& dir) {
     std::wstring from = dir + L'\0';
     SHFILEOPSTRUCTW op = {};
@@ -1224,6 +1274,47 @@ void App::SelfTestStep() {
             tray::FeedForTest(tray::Pack(NIM_DELETE, me, 7, 0, 0, L""));
             t.Check(hid && back && tray::Items().empty(), L"tray: icons hide, come back and go away when their app says");
             t.Check(!taskbar::IsTaskbarWindow(nullptr) && taskbar::ExplorerTray() != hwnd_, L"tray: MacClone never mistakes itself for the taskbar");
+        }
+        // 25. Quick Look: Space only in Explorer's file list; pictures, text and folders read right.
+        {
+            using switcher::QlAction;
+            bool held = false;
+            std::vector<QlAction> got;
+            got.push_back(switcher::QuickLookKey(held, false, VK_SPACE, true, false, false)); // Space elsewhere: not ours
+            got.push_back(switcher::QuickLookKey(held, false, VK_SPACE, true, false, true));  // in Explorer: open
+            got.push_back(switcher::QuickLookKey(held, true, VK_SPACE, true, false, false));  // held down: swallowed
+            got.push_back(switcher::QuickLookKey(held, true, VK_SPACE, false, false, false)); // its key-up too
+            got.push_back(switcher::QuickLookKey(held, true, VK_DOWN, true, false, false));   // arrows: Explorer moves, preview follows
+            got.push_back(switcher::QuickLookKey(held, true, 'A', true, false, false));       // typing goes to Explorer
+            got.push_back(switcher::QuickLookKey(held, true, VK_SPACE, true, true, false));   // Ctrl+Space: Explorer's own
+            got.push_back(switcher::QuickLookKey(held, true, VK_ESCAPE, true, false, false)); // Esc: close
+            const std::vector<QlAction> want = {QlAction::Pass, QlAction::Toggle, QlAction::Swallow, QlAction::Swallow,
+                                                QlAction::Nav,  QlAction::Pass,   QlAction::Pass,    QlAction::Close};
+            t.Check(got == want, L"Quick Look: Space opens and closes only in File Explorer, arrows follow, Esc closes");
+            wchar_t tmp[MAX_PATH] = {};
+            GetTempPathW(MAX_PATH, tmp);
+            const std::wstring dir = std::wstring(tmp) + L"MacCloneQuickLookTest";
+            DeleteTree(dir);
+            CreateDirectoryW(dir.c_str(), nullptr);
+            const std::wstring bmp = dir + L"\\photo.bmp", txt = dir + L"\\notes.txt", bin = dir + L"\\data.bin";
+            WriteTestBmp(bmp, 64, 40);
+            WriteTestText(txt, "\xEF\xBB\xBFhello\r\nworld\tx\r\ncaf\xC3\xA9");
+            WriteTestText(bin, std::string("MZ\0\0\x90\0binary", 12));
+            ql::Preview a, b, c, d;
+            const bool img = ql::Load(bmp, 1800, a) && a.kind == ql::Preview::Image && a.imgW == 64 && a.imgH == 40 && a.px.w == 64;
+            const bool text = ql::Load(txt, 1800, b) && b.kind == ql::Preview::Text && b.lines.size() == 3 && b.lines[0] == L"hello" &&
+                              b.lines[1] == L"world    x" && b.lines[2] == L"caf\u00e9";
+            const bool notText = ql::Load(bin, 1800, c) && c.kind != ql::Preview::Text;
+            const bool folder = ql::Load(dir, 1800, d) && d.kind == ql::Preview::Folder && d.info.rfind(L"3 ", 0) == 0;
+            t.Check(img && text && notText && folder, L"Quick Look: reads pictures, text (UTF-8, tabs), other files and folders");
+            QuickLook q;
+            bool shown = false;
+            if (q.Create()) {
+                shown = q.OpenNowForTest(txt) && q.IsOpen() && q.KindForTest() == ql::Preview::Text;
+                q.Close();
+            }
+            t.Check(shown, L"Quick Look: the window opens with the preview");
+            DeleteTree(dir);
         }
         // 24. App switcher: the keys Alt+Tab sends, and where the choice lands.
         {
@@ -1853,6 +1944,7 @@ void CALLBACK App::WinEventProc(HWINEVENTHOOK hook, DWORD ev, HWND h, LONG obj, 
 
 void App::OnForeground(HWND h) {
     if (!h || apps::IsOwnWindow(h)) return;
+    if (quicklook_) quicklook_->ForegroundChanged(h);
     tray::KeepOnTop();
     lastApp_ = h;
     if (bar_) bar_->OnForeground(h);
@@ -2636,6 +2728,16 @@ void App::SnapshotStep() {
             if (!mission_->Create()) mission_.reset();
         }
         if (mission_) mission_->OpenForTest(wins);
+    }
+    if ((st == L"quicklook-image" || st == L"quicklook-text") && quicklook_) {
+        wchar_t tmp[MAX_PATH] = {};
+        GetTempPathW(MAX_PATH, tmp);
+        std::wstring f = std::wstring(tmp) + (st == L"quicklook-image" ? L"Sunset over the bay.bmp" : L"shopping-list.md");
+        if (st == L"quicklook-image") WriteTestBmp(f, 1600, 1000);
+        else
+            WriteTestText(f, "# Shopping list\n\n- Eggs (12)\n- Coffee beans, the dark roast\n- Oat milk\n- Bread\n\n## For Saturday\n\n"
+                             "- Charcoal\n- Corn, 6 ears\n- Lemons\n\t- one for the fish\n\nRemember: the shop closes at 9 on Saturdays.\n");
+        quicklook_->OpenNowForTest(f);
     }
     if (st == L"switcher" && switcher_) {
         std::vector<AppSwitcher::Entry> es;
