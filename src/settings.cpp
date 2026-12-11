@@ -1108,6 +1108,10 @@ void SettingsWindow::PageLauncher(ID2D1DeviceContext* dc) {
               mc::T(L"Habis screenshot, gambarnya muncul di pojok: klik buat buka, tarik ke app lain, disimpan di Pictures\\Screenshots",
                     L"After a screenshot its picture shows in the corner: click to open, drag into any app; saved in Pictures\\Screenshots"),
               c.shotThumb);
+    ToggleRow(dc, kIdW + 32, mc::T(L"Riwayat clipboard", L"Clipboard history"),
+              mc::T(L"Win+Alt+V: semua yang lu salin, tinggal pilih buat tempel. Cuma di memori, gak disimpan ke disk",
+                    L"Win+Alt+V: everything you copied, pick one to paste. Kept in memory only, never saved to disk"),
+              c.clipHistory);
     ToggleRow(dc, kIdW + 27, L"Stage Manager",
               mc::T(L"Satu app di tengah, app lain jadi gambar kecil di kiri. Bisa juga dari Control Center",
                     L"One app in the middle, the others as small pictures on the left. Also in Control Center"),

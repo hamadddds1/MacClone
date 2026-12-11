@@ -80,6 +80,7 @@ struct Config {
     bool quickLook = true;       // Space in File Explorer previews the selected file
     bool stageManager = false;
     bool tileKeys = true;        // Ctrl+Alt+Left/Right/Enter/Down tile the window in front
+    bool clipHistory = true;     // Win+Alt+V: everything copied lately, kept in memory only
     bool shotThumb = true;       // a small picture of each new screenshot slides into the corner
     bool liveText = true;        // Win+Shift+T: drag over the screen to copy the text in it
     bool widgets = true;         // clock, calendar, batteries and music on the desktop

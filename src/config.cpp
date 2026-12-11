@@ -216,6 +216,7 @@ void Config::Load() {
     tileKeys = ReadBool(path, L"Tiling", L"Keys", true);
     liveText = ReadBool(path, L"LiveText", L"On", true);
     shotThumb = ReadBool(path, L"Screenshots", L"Thumbnail", true);
+    clipHistory = ReadBool(path, L"Clipboard", L"History", true);
     widgets = ReadBool(path, L"Widgets", L"On", true);
     widgetsLeft = ReadBool(path, L"Widgets", L"Left", false);
     widgetClock = ReadBool(path, L"Widgets", L"Clock", true);
@@ -353,6 +354,7 @@ bool Config::Save() const {
     WriteBool(ini, L"Tiling", L"Keys", tileKeys);
     WriteBool(ini, L"LiveText", L"On", liveText);
     WriteBool(ini, L"Screenshots", L"Thumbnail", shotThumb);
+    WriteBool(ini, L"Clipboard", L"History", clipHistory);
     WriteBool(ini, L"Widgets", L"On", widgets);
     WriteBool(ini, L"Widgets", L"Left", widgetsLeft);
     WriteBool(ini, L"Widgets", L"Clock", widgetClock);

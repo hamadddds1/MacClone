@@ -31,6 +31,7 @@
 #include "ocr.h"
 #include "picker.h"
 #include "shot.h"
+#include "clip.h"
 
 #include <dbt.h>
 #include <psapi.h>
@@ -51,6 +52,7 @@ const int kHotkeyLauncher = 1;
 const int kHotkeyMission = 2;
 const int kHotkeyTile0 = 10; // left, right, fill, back: 10..13
 const int kHotkeyLiveText = 14;
+const int kHotkeyClip = 15;
 const UINT_PTR kTimerPeek = 1, kTimerBench = 2, kTimerIdleTest = 3, kTimerStartBench = 4, kTimerSnapshot = 6, kTimerSelfTest = 7;
 // After a screenshot key: how long captures see MacClone, then how long until the live glass
 // takes a new picture (so it never blurs a picture of MacClone itself).
@@ -250,7 +252,7 @@ std::vector<bt::Device> TestDevices() {
 const wchar_t* kSnapStages[] = {L"desktop",        L"controlcenter",  L"calendar",       L"calendar-open",  L"logomenu",       L"appmenu",        L"launcher-search", L"spotlight-settings", L"spotlight-convert", L"launcher-chrome",
                                 L"launcher-grid",  L"settings-modules", L"settings-look", L"settings-dock",  L"settings-notify", L"settings-winanim",
                                 L"settings-system", L"settings-about", L"banner",        L"alert",          L"intro-hello",
-                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"switcher", L"quicklook-image", L"quicklook-text", L"livetext", L"shot-thumb", L"stage", L"widgets", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
+                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"switcher", L"quicklook-image", L"quicklook-text", L"livetext", L"shot-thumb", L"clip", L"stage", L"widgets", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
 
 const wchar_t* kPhaseNames[6] = {L"Dock: pointer sweeps (magnify)", L"Control Center + calendar open/close",
                                  L"Launcher grid: page slides",     L"Settings: page and module changes",
@@ -474,6 +476,7 @@ void App::Shutdown() {
         UnregisterHotKey(hwnd_, kHotkeyLauncher);
         for (int i = 0; i < 4; ++i) UnregisterHotKey(hwnd_, kHotkeyTile0 + i);
         UnregisterHotKey(hwnd_, kHotkeyLiveText);
+        UnregisterHotKey(hwnd_, kHotkeyClip);
         UnregisterHotKey(hwnd_, kHotkeyMission);
         DeregisterShellHookWindow(hwnd_);
     }
@@ -511,6 +514,7 @@ void App::Shutdown() {
     picker_.reset();
     shotWatch_.reset();
     thumb_.reset();
+    clip_.reset();
     if (clipListen_) RemoveClipboardFormatListener(hwnd_);
     clipListen_ = false;
     stage_.reset(); // brings back every window it set aside
@@ -585,13 +589,24 @@ void App::ApplyModules() {
             shotWatch_ = std::make_unique<shot::Watcher>();
             if (!shotWatch_->Start(shot::Folder(), hwnd_, WM_MC_SHOT)) shotWatch_.reset();
         }
-        if (thumb_ && !clipListen_ && !g_test.on && !g_snap.on) clipListen_ = AddClipboardFormatListener(hwnd_);
     } else {
         shotWatch_.reset();
         thumb_.reset();
-        if (clipListen_) RemoveClipboardFormatListener(hwnd_);
-        clipListen_ = false;
         shotPending_ = IconPixels();
+    }
+    // Clipboard history.
+    if (cfg_.clipHistory && !clip_) {
+        clip_ = std::make_unique<ClipPanel>();
+        if (!clip_->Create()) clip_.reset();
+    } else if (!cfg_.clipHistory && clip_) {
+        clip_.reset();
+    }
+    // Both hear about clipboard changes (Windows tells MacClone; nothing polls).
+    const bool listen = (thumb_ || clip_) && !g_test.on && !g_snap.on;
+    if (listen && !clipListen_) clipListen_ = AddClipboardFormatListener(hwnd_);
+    if (!listen && clipListen_) {
+        RemoveClipboardFormatListener(hwnd_);
+        clipListen_ = false;
     }
     if (hwnd_) UpdateCaptureVisibility(); // the screenshot keys are heard while the thumbnail is on
     if (cfg_.stageManager) {
@@ -877,6 +892,7 @@ void App::CloseTransientPanels(Surface* except) {
     if (launcher_ && launcher_.get() != except) launcher_->Close();
     if (mission_ && mission_.get() != except && mission_->IsOpen()) mission_->Close();
     if (music_ && music_.get() != except) music_->Close();
+    if (clip_ && clip_.get() != except && clip_->IsOpen()) clip_->Close();
     if (menu_ && menu_.get() != except && menu_->IsOpen()) menu_->Close();
 }
 
@@ -1500,6 +1516,107 @@ void App::SelfTestStep() {
                 thumb_->Show(false);
             }
             t.Check(clip && noKey && leaves, L"Screenshots: a picture copied after a screenshot key shows a thumbnail that slides away after 5 s");
+        }
+
+        // 31. Clipboard history: the same thing copied again moves up, pins survive Clear and the
+        //     limits, search needs every word, private copies (password managers) are never kept,
+        //     text, files and pictures go back on the clipboard as they came, and pasting moves
+        //     the item to the top.
+        {
+            clip::History h;
+            auto text = [](const std::wstring& t, double at) {
+                clip::Item it;
+                it.text = t;
+                it.hash = clip::Hash(t.data(), t.size() * sizeof(wchar_t));
+                it.at = at;
+                return it;
+            };
+            h.Add(text(L"alpha one", 1));
+            h.Add(text(L"beta two", 2));
+            h.Add(text(L"alpha one", 3));
+            const bool dedupe = h.Items().size() == 2 && h.Items()[0].text == L"alpha one" && h.Items()[0].at == 3;
+            h.TogglePin(1); // "beta two"
+            for (int i = 0; i < 80; ++i) h.Add(text(L"item " + std::to_wstring(i), 10 + i));
+            bool pinKept = false;
+            for (const auto& it : h.Items()) pinKept |= it.pinned && it.text == L"beta two";
+            const bool limit = h.Items().size() == clip::History::kMax + 1 && pinKept && h.Items()[0].text == L"item 79";
+            const auto f = h.Filter(L"ITEM 7");
+            const auto f2 = h.Filter(L"beta  two");
+            const bool filter = f.size() == 15 /* every word: "item" and "7" */ && f2.size() == 1 && h.Items()[f2[0]].pinned && h.Filter(L"").size() == h.Items().size();
+            h.Clear();
+            const bool cleared = h.Items().size() == 1 && h.Items()[0].pinned;
+            clip::Item files;
+            files.kind = clip::Item::Files;
+            files.text = L"C:\\a\\report.pdf\nC:\\b\\photo.jpg";
+            const bool lines = text(L"  hello\r\n\tworld  ", 0).Line() == L"hello world" && files.Line() == L"report.pdf, photo.jpg" &&
+                               clip::Age(5) == mc::T(L"baru", L"now") && clip::Age(300) == L"5m";
+            t.Check(dedupe && limit && filter && cleared && lines,
+                    L"Clipboard history: repeats move up, pins survive Clear and the limit, search matches every word");
+
+            IconPixels pic;
+            pic.w = 40, pic.h = 30;
+            pic.px.resize(40 * 30 * 4);
+            for (size_t i = 0; i < pic.px.size(); i += 4) pic.px[i] = 10, pic.px[i + 1] = 200, pic.px[i + 2] = 90, pic.px[i + 3] = 255;
+            std::vector<uint8_t> png;
+            IconPixels back;
+            const bool pngOk = clip::EncodePng(pic, png) && png.size() < pic.px.size() && clip::DecodePng(png, back) && back.w == 40 &&
+                               back.h == 30 && back.px[1] == 200 && clip::Shrink(pic, 10).w == 10 && clip::Shrink(pic, 10).h == 7;
+
+            // Round trips through the real clipboard.
+            bool privSkipped = false, textRt = false, filesRt = false, imageRt = false;
+            HWND owner = hwnd_;
+            if (OpenClipboard(owner)) {
+                EmptyClipboard();
+                const std::wstring secret = L"hunter2";
+                HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, (secret.size() + 1) * sizeof(wchar_t));
+                memcpy(GlobalLock(g), secret.c_str(), (secret.size() + 1) * sizeof(wchar_t));
+                GlobalUnlock(g);
+                SetClipboardData(CF_UNICODETEXT, g);
+                HGLOBAL mark = GlobalAlloc(GMEM_MOVEABLE, 4);
+                SetClipboardData(RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing"), mark);
+                CloseClipboard();
+                clip::Item it;
+                privSkipped = !clip::Read(owner, it);
+            }
+            {
+                clip::Item in = text(L"MacClone clip \u2713", 0), out;
+                textRt = clip::Write(owner, in) && clip::Read(owner, out) && out.kind == clip::Item::Text && out.text == in.text && out.hash == in.hash;
+                clip::Item fout;
+                filesRt = clip::Write(owner, files) && clip::Read(owner, fout) && fout.kind == clip::Item::Files && fout.text == files.text;
+                clip::Item img;
+                img.kind = clip::Item::Image;
+                img.png = png;
+                img.w = 40, img.h = 30;
+                clip::Item iout;
+                imageRt = clip::Write(owner, img) && clip::Read(owner, iout) && iout.kind == clip::Item::Image && iout.w == 40 && iout.h == 30 &&
+                          !iout.png.empty() && iout.hash == clip::Hash(pic.px.data(), pic.px.size());
+            }
+            t.Check(pngOk && privSkipped && textRt && filesRt && imageRt,
+                    L"Clipboard history: password-manager copies are skipped; text, files and pictures go back on the clipboard intact");
+
+            bool paste = false;
+            if (clip_) {
+                clip::History& ch = clip_->History();
+                ch.Clear();
+                ch.Add(text(L"first copied", mc::Now() - 100));
+                ch.Add(text(L"second copied", mc::Now() - 50));
+                clip_->SetQueryForTest(L"");
+                clip_->Paste(1, false); // "first copied"
+                std::wstring got;
+                if (OpenClipboard(hwnd_)) {
+                    if (HANDLE hd = GetClipboardData(CF_UNICODETEXT))
+                        if (const wchar_t* p = static_cast<const wchar_t*>(GlobalLock(hd))) {
+                            got = p;
+                            GlobalUnlock(hd);
+                        }
+                    CloseClipboard();
+                }
+                clip_->SetQueryForTest(L"copied");
+                paste = got == L"first copied" && ch.Items().size() == 2 && ch.Items()[0].text == L"first copied" &&
+                        clip_->ShownForTest().size() == 2 && !clip_->IsOpen();
+                ch.Clear();
+            }
+            t.Check(paste, L"Clipboard history: choosing an item puts it on the clipboard and moves it to the top");
         }
 
         // 28. Window tiling: halves, quarters and fill leave an even margin; Center keeps the size;
@@ -2295,6 +2412,9 @@ void App::RegisterHotkeys() {
     UnregisterHotKey(hwnd_, kHotkeyLiveText);
     if (cfg_.liveText && !RegisterHotKey(hwnd_, kHotkeyLiveText, MOD_WIN | MOD_SHIFT | MOD_NOREPEAT, 'T'))
         mc::Log(L"The Live Text shortcut (Win+Shift+T) is taken by another app");
+    UnregisterHotKey(hwnd_, kHotkeyClip);
+    if (cfg_.clipHistory && !RegisterHotKey(hwnd_, kHotkeyClip, MOD_WIN | MOD_ALT | MOD_NOREPEAT, 'V'))
+        mc::Log(L"The clipboard history shortcut (Win+Alt+V) is taken by another app");
 }
 
 void App::SetStageManager(bool on) {
@@ -2407,7 +2527,7 @@ void App::UpdateCaptureVisibility() {
     Gfx::Get().SetExcludeFromCapture(live && !shotVisible_);
     // Listen for the screenshot keys only while MacClone hides from captures. Raw input only
     // reports keys (it never delays or changes them) and costs nothing between key presses.
-    const bool want = live || (cfg_.shotThumb && clipListen_);
+    const bool want = live || (thumb_ && clipListen_);
     if (want != rawKeys_) {
         RAWINPUTDEVICE d = {};
         d.usUsagePage = 0x01; // generic desktop
@@ -2431,6 +2551,15 @@ void App::OnRawInput(LPARAM l) {
     if (vk == VK_SNAPSHOT || (vk == 'S' && win && shift)) {
         shotKeyAt_ = mc::Now();
         OnScreenshotKey();
+    }
+}
+
+void App::ToggleClip() {
+    if (!clip_) return;
+    if (clip_->IsOpen()) clip_->Close();
+    else {
+        CloseTransientPanels(clip_.get());
+        clip_->Open();
     }
 }
 
@@ -2603,6 +2732,8 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
             HWND fg = GetForegroundWindow();
             if (!fg || apps::IsOwnWindow(fg)) fg = lastApp_;
             tile::Apply(fg, where[w - kHotkeyTile0]);
+        } else if (w == kHotkeyClip && !game_) {
+            ToggleClip();
         } else if (w == kHotkeyLiveText && !game_)
             StartLiveText();
         return 0;
@@ -2611,6 +2742,7 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_CLIPBOARDUPDATE:
         OnClipboardChanged();
+        if (clip_) clip_->OnClipboard();
         return 0;
     case WM_MC_OCR:
         OnLiveTextRead(reinterpret_cast<ocr::Result*>(l));
@@ -2741,11 +2873,11 @@ static const wchar_t* ModuleName(Surface* s) {
     GetClassNameW(s->Hwnd(), cls, 48);
     // Names are static strings so the overlay's per-module table never allocates per frame.
     static const wchar_t* names[] = {L"dock", L"menubar", L"controlcenter", L"calendar", L"launcher", L"settings", L"menu",
-                                     L"banner", L"alert", L"intro", L"perf", L"macchat", L"widgets", L"picker", L"shot", L"other"};
+                                     L"banner", L"alert", L"intro", L"perf", L"macchat", L"widgets", L"picker", L"shot", L"clip", L"other"};
     const wchar_t* classes[] = {L"MacClone.Dock",     L"MacClone.MenuBar", L"MacClone.ControlCenter", L"MacClone.Calendar",
                                 L"MacClone.Launcher", L"MacClone.Settings", L"MacClone.Menu",         L"MacClone.Banner",
                                 L"MacClone.Alert",    L"MacClone.Intro",   L"MacClone.Perf",          L"MacClone.MacChat", L"MacClone.Widgets",
-                                L"MacClone.Picker",   L"MacClone.ShotThumb"};
+                                L"MacClone.Picker",   L"MacClone.ShotThumb", L"MacClone.Clip"};
     for (size_t i = 0; i < std::size(classes); ++i)
         if (!wcsncmp(cls, classes[i], wcslen(classes[i]))) return names[i];
     return names[std::size(classes)];
@@ -3128,6 +3260,7 @@ void App::SnapshotStep() {
     if (deviceHud_ && deviceHud_->Visible()) deviceHud_->Show(false);
     if (picker_ && picker_->IsOpen()) picker_->Cancel();
     if (thumb_ && thumb_->Visible()) thumb_->Show(false);
+    if (clip_ && clip_->Visible()) clip_->Show(false);
 
     ++g_snap.stage;
     while (!g_snap.only.empty() && g_snap.stage < static_cast<int>(std::size(kSnapStages)) &&
@@ -3223,6 +3356,49 @@ void App::SnapshotStep() {
                              "- Charcoal\n- Corn, 6 ears\n- Lemons\n\t- one for the fish\n\nRemember: the shop closes at 9 on Saturdays.\n");
         if (st == L"quicklook-image") ocr::SetAvailableForTest(true); // shows "Copy Text" even where Windows can't read
         quicklook_->OpenNowForTest(f);
+    }
+    if (st == L"clip" && clip_) {
+        // A day's worth of copies: text, a link, files, a picture, one pinned.
+        clip::History& h = clip_->History();
+        h.Clear();
+        const double now = mc::Now();
+        auto add = [&](clip::Item it, double ago, bool pin = false) {
+            if (it.hash == 0) it.hash = clip::Hash(it.text.data(), it.text.size() * sizeof(wchar_t));
+            it.at = now - ago;
+            it.pinned = pin;
+            h.Add(std::move(it));
+        };
+        clip::Item a;
+        a.text = L"Jl. Braga No. 58, Bandung 40111";
+        add(a, 7200, true);
+        clip::Item b;
+        b.text = L"https://github.com/hamadddds1/MacClone/releases";
+        add(b, 5400);
+        clip::Item c;
+        c.kind = clip::Item::Files;
+        c.text = L"C:\\Users\\ham\\Documents\\Invoice March.pdf\nC:\\Users\\ham\\Pictures\\logo.png";
+        add(c, 3000);
+        clip::Item d;
+        d.text = L"Meeting moved to Thursday 14:00, same room. Bring the printed draft.";
+        add(d, 900);
+        clip::Item e;
+        e.kind = clip::Item::Image;
+        IconPixels px;
+        px.w = 160, px.h = 100;
+        px.px.resize(160 * 100 * 4);
+        for (int y = 0; y < 100; ++y)
+            for (int x = 0; x < 160; ++x) {
+                uint8_t* q = &px.px[(static_cast<size_t>(y) * 160 + x) * 4];
+                q[0] = static_cast<uint8_t>(200 - y), q[1] = static_cast<uint8_t>(110 + x / 2), q[2] = static_cast<uint8_t>(80 + y), q[3] = 255;
+            }
+        e.w = 1920, e.h = 1200;
+        e.thumb = px;
+        e.hash = clip::Hash(px.px.data(), px.px.size());
+        add(e, 240);
+        clip::Item f;
+        f.text = L"npm run build -- --release";
+        add(f, 20);
+        clip_->Open();
     }
     if (st == L"shot-thumb" && thumb_) {
         // A shot of a desktop with a window on it, as just taken.

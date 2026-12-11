@@ -16,6 +16,7 @@ class AppSwitcher;
 class QuickLook;
 class ScreenPicker;
 class ShotThumb;
+class ClipPanel;
 namespace ocr {
 struct Result;
 }
@@ -117,6 +118,9 @@ public:
     ScreenPicker* Picker();
     // The screenshot thumbnail in the corner (null when turned off).
     ShotThumb* Thumb() { return thumb_.get(); }
+    // Clipboard history (Win+Alt+V); null when turned off.
+    ClipPanel* Clip() { return clip_.get(); }
+    void ToggleClip();
     // The music popup, under the menu bar's music icon (or under Control Center).
     void ToggleMusic(bool fromControlCenter);
     bool MusicOpen() const;
@@ -268,6 +272,7 @@ private:
     std::unique_ptr<QuickLook> quicklook_;
     std::unique_ptr<ScreenPicker> picker_;
     std::unique_ptr<ShotThumb> thumb_;
+    std::unique_ptr<ClipPanel> clip_;
     std::unique_ptr<shot::Watcher> shotWatch_;
     std::unique_ptr<StageManager> stage_;
     std::unique_ptr<DesktopWidgets> widgets_;
