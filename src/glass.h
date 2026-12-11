@@ -62,6 +62,9 @@ public:
     void ReloadWallpaper();
     // The desktop or resolution changed: start over.
     void Restart();
+    // Back from the lock screen or sleep: live glass that gave up meanwhile starts again, and the
+    // next picture is a whole fresh copy of the screen.
+    void Resume();
 
     uint64_t Version() const { return version_; }
 

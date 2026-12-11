@@ -713,7 +713,8 @@ void Dock::ConfigureBackground() {
 
 bool Dock::BackgroundShouldRun() const {
     const Config& c = App::Get().Cfg();
-    if (!bg_.Enabled() || suppressed_ || !visible_ || c.reduceMotion || App::Get().GameMode()) return false;
+    if (!bg_.Enabled() || suppressed_ || !visible_ || c.reduceMotion || App::Get().GameMode() || App::Get().Locked())
+        return false;
     if (hideT_ > 0.98f && hideTarget_ >= 1) return false; // auto-hidden
     if (c.dockBgPauseOnBattery) {
         SYSTEM_POWER_STATUS ps = {};

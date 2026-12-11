@@ -51,6 +51,7 @@ public:
     bool Fullscreen() const { return fullscreen_; }
     // A game is running full screen in front (animations pause, hot corners rest).
     bool GameMode() const { return game_; }
+    bool Locked() const { return locked_; } // Windows is locked or this session is not on screen
     // The shell's app bars heard that a full-screen app opened or closed.
     void OnFullscreenNotice() { CheckFullscreen(); }
     void RunHotCorner(int corner);
@@ -134,6 +135,8 @@ private:
     void UpdateMonitor();
     // Screens changed, or Settings picked another: move everything to MacClone's screen.
     void ScreenChanged();
+    // Windows was locked (or went to sleep) and is back: pick up what changed while away.
+    void Woke(const wchar_t* why);
     void UpdateTheme();
     void UpdateGlassInterest();
     int EffectiveGlass() const;
@@ -167,6 +170,10 @@ private:
     bool tool_ = false;
     bool forceDark_ = false;
     bool fullscreen_ = false;
+    bool locked_ = false;
+    bool sessionNotify_ = false;
+    ULONGLONG lastWoke_ = 0;
+    int wokeCount_ = 0; // for the self-test
     bool game_ = false;
     bool glassDirty_ = true;
     uint64_t glassSig_ = 0;

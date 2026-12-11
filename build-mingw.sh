@@ -20,7 +20,7 @@ $WINDRES -I res res/macclone.rc -O coff -o "$OBJ/res.o"
 $CXX -o build/MacClone.exe "$OBJ"/*.o -mwindows -municode -static -static-libgcc -static-libstdc++ -s \
   -ld2d1 -ld3d11 -ldxgi -ldcomp -ldwrite -lwindowscodecs -ldwmapi -lshell32 -lole32 -loleaut32 -luuid \
   -lpropsys -lshlwapi -lversion -lwlanapi -liphlpapi -lws2_32 -lbthprops -ldxva2 -lpowrprof -lwbemuuid \
-  -lcomctl32 -lpsapi -ltaskschd -lwinhttp -lbcrypt -lsetupapi -luser32 -lgdi32 -ladvapi32
+  -lcomctl32 -lpsapi -ltaskschd -lwinhttp -lbcrypt -lsetupapi -lwtsapi32 -luser32 -lgdi32 -ladvapi32
 echo "built build/MacClone.exe"
 # The installer: the same program with MacClone.exe embedded as its payload.
 ROOT=$(pwd)
@@ -29,5 +29,5 @@ $WINDRES "$OBJ/../setup.rc" -O coff -o "$OBJ/../setup-res.o"
 $CXX -o build/MacCloneSetup.exe $(ls "$OBJ"/*.o | grep -v '/res.o$') "$OBJ/../setup-res.o" -mwindows -municode -static -static-libgcc -static-libstdc++ -s \
   -ld2d1 -ld3d11 -ldxgi -ldcomp -ldwrite -lwindowscodecs -ldwmapi -lshell32 -lole32 -loleaut32 -luuid \
   -lpropsys -lshlwapi -lversion -lwlanapi -liphlpapi -lws2_32 -lbthprops -ldxva2 -lpowrprof -lwbemuuid \
-  -lcomctl32 -lpsapi -ltaskschd -lwinhttp -lbcrypt -lsetupapi -luser32 -lgdi32 -ladvapi32
+  -lcomctl32 -lpsapi -ltaskschd -lwinhttp -lbcrypt -lsetupapi -lwtsapi32 -luser32 -lgdi32 -ladvapi32
 echo "built build/MacCloneSetup.exe"

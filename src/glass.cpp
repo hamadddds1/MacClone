@@ -118,6 +118,20 @@ void Glass::Stop() {
 
 void Glass::Restart() { Start(notify_, requested_); }
 
+void Glass::Resume() {
+    if (!notify_) return;
+    if (requested_ == kLive && (mode_ != kLive || failed_)) {
+        mc::Log(L"Glass: trying live blur again");
+        Restart();
+        return;
+    }
+    if (mode_ == kLive) {
+        awaitingFull_ = true;
+        forceFull_ = true;
+        if (wake_) SetEvent(wake_);
+    }
+}
+
 void Glass::ReleaseSource() {
     source_.Reset();
     local_.Reset();
@@ -249,6 +263,15 @@ bool Glass::OnCaptureMessage() {
     return true;
 }
 
+namespace {
+// Errors that only mean "not now": the lock screen or a UAC prompt holds the screen, the session is
+// on another console (remote desktop, switched user), or the screen is changing mode.
+bool Waitable(HRESULT hr) {
+    return hr == E_ACCESSDENIED || hr == DXGI_ERROR_SESSION_DISCONNECTED || hr == DXGI_ERROR_NOT_CURRENTLY_AVAILABLE ||
+           hr == DXGI_ERROR_MODE_CHANGE_IN_PROGRESS || hr == DXGI_ERROR_ACCESS_LOST;
+}
+} // namespace
+
 void Glass::CaptureThread() {
     ComPtr<IDXGIFactory1> factory;
     if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(factory.GetAddressOf())))) {
@@ -334,7 +357,7 @@ void Glass::CaptureThread() {
             HRESULT hr = output->DuplicateOutput(dev.Get(), &dup);
             if (FAILED(hr)) {
                 dup.Reset();
-                if (hr == E_ACCESSDENIED) { // the secure desktop (UAC, lock screen) is up
+                if (Waitable(hr)) { // the lock screen or UAC is up, or the session is elsewhere: wait
                     WaitForSingleObject(wake_, 1000);
                     continue;
                 }
@@ -356,7 +379,9 @@ void Glass::CaptureThread() {
         if (hr == DXGI_ERROR_WAIT_TIMEOUT) continue;
         if (FAILED(hr)) {
             dup.Reset();
-            if (hr != DXGI_ERROR_ACCESS_LOST) WaitForSingleObject(wake_, 200);
+            // Access is lost on every lock, UAC prompt or mode change; the next copy is a whole one.
+            fullCopy = true;
+            if (hr != DXGI_ERROR_ACCESS_LOST) WaitForSingleObject(wake_, Waitable(hr) ? 1000 : 200);
             continue;
         }
 

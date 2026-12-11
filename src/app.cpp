@@ -23,6 +23,7 @@
 #include "updater.h"
 
 #include <dbt.h>
+#include <wtsapi32.h>
 #include <shellapi.h>
 #include <shlobj.h>
 
@@ -378,6 +379,8 @@ bool App::Init(const std::wstring& cmd) {
     // stays live without any polling.
     batteryNotify_ = RegisterPowerSettingNotification(hwnd_, &kBatteryPercent, DEVICE_NOTIFY_WINDOW_HANDLE);
     sourceNotify_ = RegisterPowerSettingNotification(hwnd_, &kPowerSource, DEVICE_NOTIFY_WINDOW_HANDLE);
+    // Lock and unlock (Win+L, switching users, remote desktop).
+    sessionNotify_ = WTSRegisterSessionNotification(hwnd_, NOTIFY_FOR_THIS_SESSION) != FALSE;
 
     topSlot_ = std::make_unique<AppBarSlot>();
     bottomSlot_ = std::make_unique<AppBarSlot>();
@@ -453,6 +456,8 @@ void App::Shutdown() {
     if (fgHook_) UnhookWinEvent(fgHook_);
     if (showHook_) UnhookWinEvent(showHook_);
     fgHook_ = showHook_ = nullptr;
+    if (sessionNotify_) WTSUnRegisterSessionNotification(hwnd_);
+    sessionNotify_ = false;
     if (powerNotify_) UnregisterPowerSettingNotification(powerNotify_);
     if (batteryNotify_) UnregisterPowerSettingNotification(batteryNotify_);
     if (sourceNotify_) UnregisterPowerSettingNotification(sourceNotify_);
@@ -698,6 +703,32 @@ void App::UpdateReservedSpace() {
     if (!topSlot_) return;
     topSlot_->SetThickness(bar_ && !fullscreen_ ? MenuBarHeight() : 0);
     bottomSlot_->SetThickness(dock_ && cfg_.reserveSpace && !cfg_.autoHide ? dock_->ReservedHeight() : 0);
+}
+
+void App::Woke(const wchar_t* why) {
+    // Waking from sleep sends two resume messages, often with an unlock right after: once is enough.
+    const ULONGLONG now = GetTickCount64();
+    if (lastWoke_ && now - lastWoke_ < 3000) return;
+    lastWoke_ = now;
+    ++wokeCount_;
+    mc::Log(L"Back from %s: refreshing", why);
+    // The screen may have changed while away (a monitor unplugged, a new resolution).
+    ScreenChanged();
+    // Live glass may have given up while the lock screen held the screen: try it again, and take
+    // a fresh copy so the glass never shows a picture from before the lock.
+    glass::Glass::Get().Resume();
+    // Windows sometimes shows its taskbar again after unlock or sleep.
+    if (cfg_.hideTaskbar) HideTaskbar();
+    if (bar_) {
+        bar_->RestartClock();
+        bar_->OnStatus();
+    }
+    if (dock_) {
+        dock_->RefreshRunning();
+        dock_->UpdateBackgroundTimer();
+    }
+    media::Touch();
+    for (Surface* s : Gfx::Get().Surfaces()) s->Invalidate();
 }
 
 void App::OnPowerChanged() {
@@ -1141,6 +1172,19 @@ void App::SelfTestStep() {
             tray::FeedForTest(tray::Pack(NIM_DELETE, me, 7, 0, 0, L""));
             t.Check(hid && back && tray::Items().empty(), L"tray: icons hide, come back and go away when their app says");
             t.Check(!taskbar::IsTaskbarWindow(nullptr) && taskbar::ExplorerTray() != hwnd_, L"tray: MacClone never mistakes itself for the taskbar");
+        }
+        // 17. Lock screen: menus close and animations pause while locked; unlocking refreshes once.
+        {
+            ToggleControlCenter();
+            const bool openBefore = cc_ && cc_->IsOpen();
+            SendMessageW(hwnd_, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, 0);
+            const bool paused = Locked() && !(cc_ && cc_->IsOpen());
+            lastWoke_ = 0;
+            const int before = wokeCount_;
+            SendMessageW(hwnd_, WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK, 0);
+            SendMessageW(hwnd_, WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC, 0); // right after: no second refresh
+            t.Check(openBefore && paused && !Locked() && wokeCount_ == before + 1,
+                    L"lock screen: menus close while locked, one refresh after");
         }
         // 16. Settings file: saved whole, a damaged file comes back from the backup, line breaks can't
         // split a value.
@@ -1668,10 +1712,38 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
             const auto* ps = reinterpret_cast<const POWERBROADCAST_SETTING*>(l);
             if (IsEqualGUID(ps->PowerSetting, kPowerSaving) && dock_) dock_->ConfigureBackground();
             if (IsEqualGUID(ps->PowerSetting, kBatteryPercent) || IsEqualGUID(ps->PowerSetting, kPowerSource)) OnPowerChanged();
-        } else if (w == PBT_APMPOWERSTATUSCHANGE || w == PBT_APMRESUMEAUTOMATIC) {
+        } else if (w == PBT_APMPOWERSTATUSCHANGE) {
             OnPowerChanged();
+        } else if (w == PBT_APMSUSPEND) {
+            // Going to sleep: close menus now, so none is left open over the desktop on wake.
+            CloseTransientPanels();
+        } else if (w == PBT_APMRESUMEAUTOMATIC || w == PBT_APMRESUMESUSPEND) {
+            OnPowerChanged();
+            Woke(L"sleep");
         }
         return TRUE;
+    case WM_WTSSESSION_CHANGE:
+        switch (w) {
+        case WTS_SESSION_LOCK:
+        case WTS_CONSOLE_DISCONNECT:
+        case WTS_REMOTE_DISCONNECT:
+            if (!locked_) {
+                locked_ = true;
+                mc::Log(L"Session locked: pausing");
+                CloseTransientPanels();
+                if (dock_) dock_->UpdateBackgroundTimer();
+            }
+            break;
+        case WTS_SESSION_UNLOCK:
+        case WTS_CONSOLE_CONNECT:
+        case WTS_REMOTE_CONNECT:
+            if (locked_) {
+                locked_ = false;
+                Woke(L"unlock");
+            }
+            break;
+        }
+        return 0;
     case WM_SETTINGCHANGE:
         if (l && !lstrcmpW(reinterpret_cast<const wchar_t*>(l), L"ImmersiveColorSet")) UpdateTheme();
         if (w == SPI_SETDESKWALLPAPER) glass::Glass::Get().ReloadWallpaper();

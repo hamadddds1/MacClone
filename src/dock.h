@@ -15,6 +15,7 @@ public:
     // Monitor, size or settings changed.
     void Relayout();
     void RefreshRunning();
+    void UpdateBackgroundTimer(); // starts or stops the animated background as conditions change
     // A window appeared, vanished or changed: refresh the running apps soon (debounced).
     void RequestRefresh();
     void ReloadIcons();
@@ -143,7 +144,6 @@ private:
     bool bgTimer_ = false;
     ULONG trashNotify_ = 0;
     bool BackgroundShouldRun() const;
-    void UpdateBackgroundTimer();
 
     // Icons loaded on a worker thread.
     std::mutex iconMu_;
