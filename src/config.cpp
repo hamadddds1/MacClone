@@ -168,6 +168,7 @@ void Config::Load() {
     maxIconSize = Clampi(ReadInt(path, L"Dock", L"MaxIconSize", 68), iconSize, 128);
     autoHide = ReadBool(path, L"Dock", L"AutoHide", false);
     bounce = ReadBool(path, L"Dock", L"Bounce", true);
+    badges = ReadBool(path, L"Dock", L"Badges", true);
     showApps = ReadBool(path, L"Dock", L"ShowApps", true);
     showDownloads = ReadBool(path, L"Dock", L"ShowDownloads", true);
     showTrash = ReadBool(path, L"Dock", L"ShowTrash", true);
@@ -294,6 +295,7 @@ bool Config::Save() const {
     WriteInt(ini, L"Dock", L"MaxIconSize", maxIconSize);
     WriteBool(ini, L"Dock", L"AutoHide", autoHide);
     WriteBool(ini, L"Dock", L"Bounce", bounce);
+    WriteBool(ini, L"Dock", L"Badges", badges);
     WriteBool(ini, L"Dock", L"ShowApps", showApps);
     WriteBool(ini, L"Dock", L"ShowDownloads", showDownloads);
     WriteBool(ini, L"Dock", L"ShowTrash", showTrash);

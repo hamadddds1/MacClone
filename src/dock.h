@@ -32,6 +32,10 @@ public:
     bool IconScreenRect(const std::wstring& key, RECT& out);
     // Starts the bounce for an app that is opening.
     void BounceFor(const std::wstring& key);
+    // Unread notices changed: re-count each app's red badge.
+    void UpdateBadges();
+    // A window came to the front: its app's notices count as read.
+    void ForegroundSeen(HWND h);
     // The animated background (settings changed or the GIF finished loading).
     void ConfigureBackground();
     std::wstring BackgroundStatus() const { return bg_.Status(); }
@@ -50,6 +54,11 @@ public:
     // own icon loaded, out of how many.
     std::pair<int, int> IconsLoadedForTest() const;
     int LaunchCount() const { return launches_; }
+    // Self-test: the badge count on the app whose name matches (-1 when it is not in the dock),
+    // and adds a running, unpinned app the way a window from outside the dock would.
+    int BadgeForTest(const std::wstring& name) const;
+    bool AddRunningForTest(const std::wstring& exe, bool* bounced);
+    std::vector<std::wstring> AppNamesForTest() const;
 
 private:
     int launches_ = 0;
@@ -66,6 +75,8 @@ private:
         int iconPx = 0;
         int iconTries = 0; // failed icon loads so far; a retry follows later
         float vis = 1.0f, offset = 0.0f, dot = 0.0f;
+        int badgeN = 0, badgeShown = 0; // unread notices; the number drawn while it fades out
+        float badge = 0.0f;             // 0..1 pop-in of the badge
         double bounceStart = -1.0, bounceStopAt = 0.0;
         float prev = std::numeric_limits<float>::quiet_NaN();
         float slotL = 0, slotW = 0, cx = 0, size = 0, scale = 1, iconTop = 0, iconBottom = 0;
@@ -107,6 +118,7 @@ private:
     void UpdateRegion();
     void DrawItem(ID2D1DeviceContext* dc, Item& it, const D2D1_RECT_F& r, float alpha);
     void DrawLabel(ID2D1DeviceContext* dc);
+    void DrawBadge(ID2D1DeviceContext* dc, const Item& it, const D2D1_RECT_F& r);
     void CheckAutoHide();
 
     std::vector<Item> items_;
@@ -137,6 +149,7 @@ private:
     float labelA_ = 0, labelTarget_ = 0;
     D2D1_RECT_F labelRect_ = {};
     bool animating_ = false, fixOffsets_ = false;
+    bool listedOnce_ = false; // the first running list came in (apps open at start do not bounce)
     double lastHoverTime_ = 0;
     bool trashFull_ = false;
     glass::Cache cache_;

@@ -28,6 +28,7 @@ struct Notice {
     std::wstring aumid;  // the app's id, groups its notices together
     IconPixels icon;     // may be empty
     SYSTEMTIME when = {};
+    bool unread = true;  // counts on the app's dock badge until the app comes to the front
 };
 
 // Notices of one app, newest first, the way the Mac stacks them.
@@ -37,6 +38,10 @@ struct NoticeGroup {
 };
 // Groups notices by app, the app that notified last first.
 std::vector<NoticeGroup> GroupNotices(const std::vector<Notice>& notes);
+// True when a notice came from the app with this dock key ("aumid:<id>" or a lowercase exe
+// path) and display name. Desktop apps notify under their own ids, so the name and the exe's
+// file name count too.
+bool NoticeIsFor(const Notice& n, const std::wstring& key, const std::wstring& name);
 
 class App {
 public:
@@ -106,8 +111,12 @@ public:
     // Hides or restores Windows' own banners to match the settings.
     void ApplyWindowsBanners();
     const std::vector<Notice>& Notices() const { return notices_; }
-    void ClearNotices() { notices_.clear(); }
+    void ClearNotices();
     void ClearNotices(const std::wstring& groupKey); // one app's notices
+    // Unread notices of one app, for its dock badge.
+    int UnreadFor(const std::wstring& key, const std::wstring& name) const;
+    // Marks one app's notices read (it came to the front). Returns how many changed.
+    int MarkRead(const std::wstring& key, const std::wstring& name);
     // Snapshots and the self-test: a notice as if another app had sent it.
     void AddTestNotice(const std::wstring& app, const std::wstring& aumid, const std::wstring& title, const std::wstring& body,
                        unsigned rgb);

@@ -231,7 +231,7 @@ std::vector<bt::Device> TestDevices() {
 const wchar_t* kSnapStages[] = {L"desktop",        L"controlcenter",  L"calendar",       L"calendar-open",  L"logomenu",       L"appmenu",        L"launcher-search", L"launcher-chrome",
                                 L"launcher-grid",  L"settings-modules", L"settings-look", L"settings-dock",  L"settings-notify", L"settings-winanim",
                                 L"settings-system", L"settings-about", L"banner",        L"alert",          L"intro-hello",
-                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
+                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
 
 const wchar_t* kPhaseNames[6] = {L"Dock: pointer sweeps (magnify)", L"Control Center + calendar open/close",
                                  L"Launcher grid: page slides",     L"Settings: page and module changes",
@@ -870,6 +870,7 @@ void App::OnToasts() {
         if (banner_ && !sys::DoNotDisturb() && !game_) banner_->Push(t.title, t.body, t.app, t.aumid, &t.icon);
     }
     if (cal_) cal_->Refresh();
+    if (dock_) dock_->UpdateBadges();
     ApplyWindowsBanners(); // also covers an app that notified for the first time
     if (settings_) settings_->Invalidate();
 }
@@ -1176,6 +1177,45 @@ void App::SelfTestStep() {
             t.Check(hid && back && tray::Items().empty(), L"tray: icons hide, come back and go away when their app says");
             t.Check(!taskbar::IsTaskbarWindow(nullptr) && taskbar::ExplorerTray() != hwnd_, L"tray: MacClone never mistakes itself for the taskbar");
         }
+        // 20. Dock badges: notices count on the right app's icon and clear when it comes to the
+        //     front; an app opened outside the dock hops once as it arrives.
+        {
+            Notice d;
+            d.app = L"Discord";
+            d.aumid = L"com.squirrel.Discord.Discord";
+            Notice calc;
+            calc.app = L"Calculator";
+            calc.aumid = L"Microsoft.WindowsCalculator_8wekyb3d8bbwe!App";
+            const std::wstring dkey = L"c:\\users\\ham\\appdata\\local\\discord\\app-1.0.9\\discord.exe";
+            t.Check(NoticeIsFor(d, dkey, L"") && NoticeIsFor(d, L"c:\\x\\update.exe", L"Discord") &&
+                        NoticeIsFor(calc, L"aumid:microsoft.windowscalculator_8wekyb3d8bbwe!app", L"") &&
+                        !NoticeIsFor(calc, dkey, L"Discord") && !NoticeIsFor(d, L"c:\\x\\chrome.exe", L"Google Chrome") &&
+                        !NoticeIsFor(d, L"", L""),
+                    L"dock badges: a notice finds its app by id, name or exe");
+            if (dock_) {
+                const auto keep = notices_;
+                notices_.clear();
+                AddTestNotice(L"Discord", L"com.squirrel.Discord.Discord", L"Rina", L"one", 0x5865F2);
+                AddTestNotice(L"Discord", L"com.squirrel.Discord.Discord", L"Dimas", L"two", 0x5865F2);
+                AddTestNotice(L"Mail", L"mail", L"Bank", L"three", 0x1E88E5);
+                const std::wstring exe = L"C:\\MacCloneTest\\Discord.exe";
+                bool hopped = false;
+                const bool added = dock_->AddRunningForTest(exe, &hopped);
+                const int before = dock_->BadgeForTest(L"Discord");
+                const int read = MarkRead(apps::KeyForEntry(exe), L"Discord");
+                const int after = dock_->BadgeForTest(L"Discord");
+                const bool hopOk = hopped || !cfg_.bounce || cfg_.reduceMotion;
+                t.Check(added && before == 2 && read == 2 && after == 0 && UnreadFor(L"aumid:mail", L"Mail") == 1 && hopOk,
+                        L"dock badges: 2 on Discord, gone once it is in front; a new app hops once" +
+                            (added && before == 2 && read == 2 && after == 0 && hopOk
+                                 ? std::wstring()
+                                 : L" (" + std::to_wstring(added) + L" " + std::to_wstring(before) + L" " + std::to_wstring(read) + L" " +
+                                       std::to_wstring(after) + L" " + std::to_wstring(hopOk) + L" " +
+                                       std::to_wstring(UnreadFor(L"aumid:mail", L"Mail")) + L")"));
+                notices_ = keep;
+                dock_->UpdateBadges();
+            }
+        }
         // 19. Notifications: grouped by app, newest app first; a stack opens and one app clears alone.
         {
             const auto keep = notices_;
@@ -1454,6 +1494,7 @@ void App::AddTestNotice(const std::wstring& app, const std::wstring& aumid, cons
         }
     notices_.push_back(std::move(n));
     if (cal_) cal_->Refresh();
+    if (dock_) dock_->UpdateBadges();
 }
 
 std::vector<NoticeGroup> GroupNotices(const std::vector<Notice>& notes) {
@@ -1470,6 +1511,49 @@ std::vector<NoticeGroup> GroupNotices(const std::vector<Notice>& notes) {
     return out;
 }
 
+void App::ClearNotices() {
+    notices_.clear();
+    if (dock_) dock_->UpdateBadges();
+}
+
+namespace {
+std::wstring LowerW(std::wstring s) {
+    for (auto& ch : s) ch = static_cast<wchar_t>(towlower(ch));
+    return s;
+}
+} // namespace
+
+bool NoticeIsFor(const Notice& n, const std::wstring& key, const std::wstring& name) {
+    if (key.empty() && name.empty()) return false;
+    const std::wstring aumid = LowerW(n.aumid), app = LowerW(n.app);
+    if (!aumid.empty() && LowerW(key) == L"aumid:" + aumid) return true;
+    if (!app.empty() && !name.empty() && app == LowerW(name)) return true;
+    // A desktop app: its exe's name ("discord") against the notice's app name or the last part of
+    // its id ("com.squirrel.Discord.Discord").
+    if (key.rfind(L"aumid:", 0) == 0) return false;
+    std::wstring stem = LowerW(key.substr(key.find_last_of(L"\\/") + 1));
+    if (stem.size() > 4 && stem.compare(stem.size() - 4, 4, L".exe") == 0) stem.resize(stem.size() - 4);
+    if (stem.size() < 3) return false;
+    if (stem == app) return true;
+    const size_t dot = aumid.find_last_of(L'.');
+    return dot != std::wstring::npos && aumid.substr(dot + 1) == stem;
+}
+
+int App::UnreadFor(const std::wstring& key, const std::wstring& name) const {
+    int n = 0;
+    for (const Notice& x : notices_)
+        if (x.unread && NoticeIsFor(x, key, name)) ++n;
+    return n;
+}
+
+int App::MarkRead(const std::wstring& key, const std::wstring& name) {
+    int changed = 0;
+    for (Notice& x : notices_)
+        if (x.unread && NoticeIsFor(x, key, name)) x.unread = false, ++changed;
+    if (changed && dock_) dock_->UpdateBadges();
+    return changed;
+}
+
 void App::ClearNotices(const std::wstring& groupKey) {
     notices_.erase(std::remove_if(notices_.begin(), notices_.end(),
                                   [&](const Notice& n) {
@@ -1478,6 +1562,7 @@ void App::ClearNotices(const std::wstring& groupKey) {
                                   }),
                    notices_.end());
     if (cal_) cal_->Refresh();
+    if (dock_) dock_->UpdateBadges();
 }
 
 void App::Notify(const std::wstring& title, const std::wstring& body) {
@@ -1562,7 +1647,10 @@ void App::OnForeground(HWND h) {
     tray::KeepOnTop();
     lastApp_ = h;
     if (bar_) bar_->OnForeground(h);
-    if (dock_) dock_->RequestRefresh();
+    if (dock_) {
+        dock_->RequestRefresh();
+        dock_->ForegroundSeen(GetAncestor(h, GA_ROOTOWNER)); // clears that app's badge
+    }
     CheckFullscreen();
 }
 
@@ -2306,6 +2394,14 @@ void App::SnapshotStep() {
         if (banner_) banner_->Show(false);
         ToggleCalendar();
         if (st == L"calendar-open" && cal_) cal_->ClickGroupForTest(1);
+    }
+    if (st == L"dock-badges" && dock_) {
+        notices_.clear();
+        const auto names = dock_->AppNamesForTest();
+        const int counts[3] = {3, 1, 12};
+        for (size_t i = 0; i < names.size() && i < 3; ++i)
+            for (int k = 0; k < counts[i]; ++k) AddTestNotice(names[i], L"", L"Test", L"badge", 0x888888);
+        if (banner_) banner_->Show(false);
     }
     if (st == L"logomenu" && bar_) click(bar_.get(), 20, MenuBarHeight() / bar_->Scale() / 2);
     if (st == L"launcher-search" && launcher_) {

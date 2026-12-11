@@ -207,6 +207,72 @@ int Dock::RunningEnd() const {
     return static_cast<int>(items_.size());
 }
 
+namespace {
+bool NewAppHop() {
+    const Config& c = App::Get().Cfg();
+    return c.bounce && !c.reduceMotion;
+}
+} // namespace
+
+void Dock::UpdateBadges() {
+    const bool on = App::Get().Cfg().badges;
+    bool changed = false;
+    for (auto& it : items_) {
+        if (it.kind != Kind::App) continue;
+        const int n = on ? App::Get().UnreadFor(it.key, it.name) : 0;
+        if (n == it.badgeN) continue;
+        it.badgeN = n;
+        if (n > 0) it.badgeShown = n;
+        changed = true;
+    }
+    if (changed) {
+        animating_ = true;
+        dirty_ = true;
+    }
+}
+
+void Dock::ForegroundSeen(HWND h) {
+    if (!h || App::Get().Notices().empty()) return;
+    const AppWindow w = apps::DescribeWindow(h);
+    if (w.key.empty()) return;
+    std::wstring name;
+    for (const auto& it : items_)
+        if (it.kind == Kind::App && it.key == w.key) name = it.name;
+    App::Get().MarkRead(w.key, name);
+}
+
+int Dock::BadgeForTest(const std::wstring& name) const {
+    for (const auto& it : items_)
+        if (it.kind == Kind::App && !lstrcmpiW(it.name.c_str(), name.c_str())) return it.badgeN;
+    return -1;
+}
+
+std::vector<std::wstring> Dock::AppNamesForTest() const {
+    std::vector<std::wstring> out;
+    for (const auto& it : items_)
+        if (it.kind == Kind::App && !it.removing && !it.name.empty()) out.push_back(it.name);
+    return out;
+}
+
+bool Dock::AddRunningForTest(const std::wstring& exe, bool* bounced) {
+    // The same steps RefreshRunning takes for a window it has not seen before.
+    Item it = MakeApp(exe, false);
+    it.key = apps::KeyForEntry(exe);
+    it.running = true;
+    it.vis = 0.0f;
+    if (listedOnce_ && NewAppHop()) StartBounce(it, 1);
+    if (bounced) *bounced = it.bounceStart >= 0 && it.bounceStopAt - it.bounceStart < kBouncePeriod * 1.5;
+    const uint64_t id = it.id;
+    items_.insert(items_.begin() + RunningEnd(), std::move(it));
+    UpdateBadges();
+    const bool ok = Find(id) != nullptr;
+    if (Item* p = Find(id)) p->removing = true, p->running = false; // slides back out
+    UpdateGeometry(false);
+    animating_ = true;
+    dirty_ = true;
+    return ok;
+}
+
 void Dock::RefreshRunning() {
     const auto wins = apps::EnumAppWindows();
     std::vector<const AppWindow*> order;
@@ -229,6 +295,9 @@ void Dock::RefreshRunning() {
             it.running = running;
             changed = true;
             if (running && it.bounceStart >= 0) StopBounceSoon(it);
+            // A pinned app opened from somewhere else (Start, a file, a link): one hop, the way
+            // the Mac shows an app that just opened.
+            else if (running && listedOnce_ && NewAppHop()) StartBounce(it, 1);
         }
         if (!it.pinned) {
             if (it.running && it.removing) {
@@ -249,6 +318,7 @@ void Dock::RefreshRunning() {
         it.key = w->key;
         it.running = true;
         it.vis = 0.0f;
+        if (listedOnce_ && NewAppHop()) StartBounce(it, 1);
         fresh.push_back(it.id);
         items_.insert(items_.begin() + insertAt, std::move(it));
         ++insertAt;
@@ -256,6 +326,8 @@ void Dock::RefreshRunning() {
         changed = true;
     }
     RequestIcons(fresh);
+    listedOnce_ = true;
+    if (!fresh.empty()) UpdateBadges();
     if (changed) {
         UpdateGeometry(false);
         animating_ = true;
@@ -918,6 +990,7 @@ void Dock::Tick(double now, float dt) {
     for (auto& it : items_) {
         settle(it.vis, it.removing ? 0.0f : 1.0f, 12.0f);
         settle(it.dot, it.running ? 1.0f : 0.0f, 12.0f);
+        settle(it.badge, it.badgeN > 0 ? 1.0f : 0.0f, c.reduceMotion ? 40.0f : 9.0f);
         if (it.offset != 0.0f) {
             it.offset *= std::exp(-15.0f * dt);
             if (std::fabs(it.offset) < 0.3f) it.offset = 0.0f;
@@ -1015,6 +1088,31 @@ void Dock::DrawLabel(ID2D1DeviceContext* dc) {
     dc->PopLayer();
 }
 
+void Dock::DrawBadge(ID2D1DeviceContext* dc, const Item& it, const D2D1_RECT_F& r) {
+    // The Mac's red badge at the icon's top right: a circle for one digit, a pill for more. It
+    // pops in with a small overshoot and shrinks away when the app is opened.
+    const int n = it.badgeN > 0 ? it.badgeN : it.badgeShown;
+    if (n <= 0) return;
+    const std::wstring txt = n > 99 ? L"99+" : std::to_wstring(n);
+    const float size = r.right - r.left;
+    const float h = std::max(14.0f, std::round(size * 0.36f));
+    const float px = h * 0.64f;
+    const float tw = Measure(txt, px, DWRITE_FONT_WEIGHT_SEMI_BOLD).width;
+    const float w = std::max(h, tw + h * 0.62f);
+    const float t = mc::Clamp(it.badge, 0, 1);
+    const float pop = t * (1.0f + 0.22f * std::sin(3.14159f * t)); // overshoot on the way in
+    const float cx = r.right - h * 0.30f, cy = r.top + h * 0.30f;
+    const D2D1_RECT_F b = D2D1::RectF(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2);
+    D2D1_MATRIX_3X2_F old;
+    dc->GetTransform(&old);
+    dc->SetTransform(D2D1::Matrix3x2F::Scale(pop, pop, D2D1::Point2F(cx, cy)) * old);
+    const float a = it.vis * std::min(1.0f, t * 1.6f);
+    FillRR(dc, Inset(b, -0.6f, -0.6f), h / 2 + 0.6f, Rgba(0, 0, 0, 0.18f * a)); // a soft edge on light icons
+    FillRR(dc, b, h / 2, Rgba(255, 59, 48, a));
+    Text(dc, txt, b, px, Rgba(255, 255, 255, a), kCenter, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    dc->SetTransform(old);
+}
+
 void Dock::Draw(ID2D1DeviceContext* dc) {
     if (suppressed_) return;
     const bool dark = App::Get().Dark();
@@ -1047,6 +1145,7 @@ void Dock::Draw(ID2D1DeviceContext* dc) {
         const float cx = it.cx + it.offset;
         const D2D1_RECT_F r = D2D1::RectF(cx - it.size / 2, it.iconTop, cx + it.size / 2, it.iconBottom);
         DrawItem(dc, it, r, it.vis);
+        if (it.badge > 0.01f) DrawBadge(dc, it, r);
         // Running dot.
         if (it.dot > 0.01f) {
             const float d = std::max(3.0f, std::round(3.6f * scale_));

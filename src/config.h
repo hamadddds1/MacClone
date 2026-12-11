@@ -42,6 +42,7 @@ struct Config {
     int maxIconSize = 68;        // DIPs under the pointer when magnified
     bool autoHide = false;
     bool bounce = true;
+    bool badges = true;          // red unread counts on dock icons
     bool showApps = true;        // the Apps (launcher) icon at the start
     bool showDownloads = true;   // the Downloads folder before the Trash
     bool showTrash = true;

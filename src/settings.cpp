@@ -974,7 +974,7 @@ void SettingsWindow::PageDock(ID2D1DeviceContext* dc) {
                 if (!c.display.empty() && !lstrcmpiW(screens[i].device.c_str(), c.display.c_str())) sel = static_cast<int>(i);
             }
             const int was = sel;
-            ChoiceRow(dc, kIdW + 40, mc::T(L"Tampil di layar", L"Show on"), names, sel);
+            ChoiceRow(dc, kIdW + 42, mc::T(L"Tampil di layar", L"Show on"), names, sel);
             if (sel != was) c.display = sel == 0 ? L"" : screens[static_cast<size_t>(sel)].device;
         }
     }
@@ -986,6 +986,11 @@ void SettingsWindow::PageDock(ID2D1DeviceContext* dc) {
     Heading(dc, mc::T(L"Perilaku", L"Behavior"));
     ToggleRow(dc, kIdW + 20, mc::T(L"Sembunyikan otomatis", L"Hide automatically"), L"", c.autoHide);
     ToggleRow(dc, kIdW + 21, mc::T(L"Ikon memantul saat app dibuka", L"Bounce opening apps"), L"", c.bounce);
+    {
+        const bool was = c.badges;
+        ToggleRow(dc, kIdW + 27, mc::T(L"Angka notifikasi di ikon", L"Notification badges"), L"", c.badges);
+        if (was != c.badges && App::Get().DockPtr()) App::Get().DockPtr()->UpdateBadges();
+    }
     ToggleRow(dc, kIdW + 22, mc::T(L"Klik app yang aktif untuk minimize", L"Click the front app to minimize"), L"", c.clickToMinimize);
     ToggleRow(dc, kIdW + 23, mc::T(L"Jendela maksimal berhenti di atas dock", L"Maximized windows stop above the dock"), L"", c.reserveSpace);
     ToggleRow(dc, kIdW + 24, mc::T(L"Ikon Apps", L"Apps icon"), L"", c.showApps);
