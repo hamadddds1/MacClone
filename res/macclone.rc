@@ -1,0 +1,34 @@
+#include <winver.h>
+#define MACCLONE_VERSION_NUM 2,2,0,0
+1 ICON "macclone.ico"
+2 ICON "restore.ico"
+1 24 "app.manifest"
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION MACCLONE_VERSION_NUM
+PRODUCTVERSION MACCLONE_VERSION_NUM
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "MacClone"
+      VALUE "FileDescription", "MacClone - dock, menu bar and launcher for Windows"
+      VALUE "FileVersion", "2.2.0"
+      VALUE "ProductName", "MacClone"
+      VALUE "ProductVersion", "2.2.0"
+      VALUE "LegalCopyright", "Original work. Mac and macOS are trademarks of Apple Inc.; MacClone is not affiliated with Apple."
+      VALUE "OriginalFilename", "MacClone.exe"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
+// Inter (SIL Open Font License 1.1, see fonts/OFL.txt): MacClone's default interface font.
+101 RCDATA "fonts/Inter-Regular.otf"
+102 RCDATA "fonts/Inter-Medium.otf"
+103 RCDATA "fonts/Inter-SemiBold.otf"
+104 RCDATA "fonts/Inter-Bold.otf"

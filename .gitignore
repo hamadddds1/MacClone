@@ -1,0 +1,9 @@
+# Build output (CI builds the exes; they are never committed)
+build/
+*.o
+*.exe
+# Local test output
+snap/
+shots/
+*.log
+frametimes.csv

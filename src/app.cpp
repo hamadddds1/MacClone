@@ -1,0 +1,1534 @@
+#include "app.h"
+#include "notify.h"
+
+#include "apps.h"
+#include "crash.h"
+#include "dock.h"
+#include "launcher.h"
+#include "menubar.h"
+#include "overlays.h"
+#include "panels.h"
+#include "recovery.h"
+#include "settings.h"
+#include "sysinfo.h"
+#include "taskbar.h"
+#include "winanim.h"
+
+#include <shellapi.h>
+#include <shlobj.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+void WinAnimRestoreDone(WPARAM w);
+
+namespace {
+
+const wchar_t kShellClass[] = L"MacClone.Shell";
+const int kHotkeyLauncher = 1;
+const UINT_PTR kTimerPeek = 1, kTimerBench = 2, kTimerIdleTest = 3, kTimerStartBench = 4, kTimerSnapshot = 6, kTimerSelfTest = 7;
+const UINT kMsgRestoreDone = WM_APP + 91;
+const GUID kPowerSaving = {0xe00958c0, 0xc213, 0x4ace, {0xac, 0x77, 0xfe, 0xcc, 0xed, 0x2e, 0xee, 0xa5}}; // GUID_POWER_SAVING_STATUS
+const GUID kBatteryPercent = {0xa7ad8041, 0xb45a, 0x4cae, {0x87, 0xa3, 0xee, 0xcb, 0xb4, 0x68, 0xa9, 0xe1}}; // GUID_BATTERY_PERCENTAGE_REMAINING
+const GUID kPowerSource = {0x5d3e9a59, 0xe9d5, 0x4b00, {0xa6, 0xbd, 0xff, 0x34, 0xff, 0x51, 0x65, 0x48}}; // GUID_ACDC_POWER_SOURCE
+
+bool HasArg(const std::wstring& cmd, const wchar_t* a) { return cmd.find(a) != std::wstring::npos; }
+
+std::wstring ArgAfter(const std::wstring& cmd, const wchar_t* a) {
+    size_t p = cmd.find(a);
+    if (p == std::wstring::npos) return L"";
+    p += wcslen(a);
+    while (p < cmd.size() && cmd[p] == L' ') ++p;
+    if (p < cmd.size() && cmd[p] == L'"') {
+        const size_t e = cmd.find(L'"', p + 1);
+        return cmd.substr(p + 1, e == std::wstring::npos ? std::wstring::npos : e - p - 1);
+    }
+    const size_t e = cmd.find(L' ', p);
+    return cmd.substr(p, e == std::wstring::npos ? std::wstring::npos : e - p);
+}
+
+// ---- Hot corners: four 2x2-pixel see-through windows in the screen corners. The pointer resting
+// on one for a moment runs its action. No hook and no polling: Windows tells the tiny window when
+// the pointer arrives.
+class HotCorners {
+public:
+    ~HotCorners() { Destroy(); }
+    void Create() {
+        static bool reg = false;
+        if (!reg) {
+            WNDCLASSW wc = {};
+            wc.lpfnWndProc = Proc;
+            wc.hInstance = GetModuleHandleW(nullptr);
+            wc.lpszClassName = L"MacClone.Corner";
+            wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+            RegisterClassW(&wc);
+            reg = true;
+        }
+        for (int i = 0; i < 4; ++i) {
+            if (w_[i]) continue;
+            w_[i] = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"MacClone.Corner", L"", WS_POPUP, 0,
+                                    0, 2, 2, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+            if (!w_[i]) continue;
+            SetWindowLongPtrW(w_[i], GWLP_USERDATA, i + 1);
+            SetLayeredWindowAttributes(w_[i], 0, 1, LWA_ALPHA); // practically invisible, still gets the mouse
+        }
+        Place();
+    }
+    void Place() {
+        const RECT m = App::Get().MonitorRect();
+        const POINT pts[4] = {{m.left, m.top}, {m.right - 2, m.top}, {m.left, m.bottom - 2}, {m.right - 2, m.bottom - 2}};
+        for (int i = 0; i < 4; ++i)
+            if (w_[i])
+                SetWindowPos(w_[i], HWND_TOPMOST, pts[i].x, pts[i].y, 2, 2, SWP_NOACTIVATE | (shown_ ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
+    }
+    void SetShown(bool s) {
+        if (s == shown_) return;
+        shown_ = s;
+        Place();
+    }
+    void Destroy() {
+        for (HWND& h : w_)
+            if (h) {
+                DestroyWindow(h);
+                h = nullptr;
+            }
+    }
+
+private:
+    static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+        const int corner = static_cast<int>(GetWindowLongPtrW(h, GWLP_USERDATA)) - 1;
+        switch (m) {
+        case WM_MOUSEMOVE:
+            if (!GetPropW(h, L"armed")) {
+                SetPropW(h, L"armed", reinterpret_cast<HANDLE>(1));
+                TRACKMOUSEEVENT t = {sizeof(t), TME_LEAVE, h, 0};
+                TrackMouseEvent(&t);
+                SetTimer(h, 1, 280, nullptr); // a short rest, so passing through doesn't fire it
+            }
+            return 0;
+        case WM_MOUSELEAVE:
+            KillTimer(h, 1);
+            RemovePropW(h, L"armed");
+            return 0;
+        case WM_TIMER: {
+            KillTimer(h, 1);
+            POINT p;
+            RECT r;
+            GetCursorPos(&p);
+            GetWindowRect(h, &r);
+            InflateRect(&r, 2, 2);
+            if (PtInRect(&r, p) && corner >= 0) App::Get().RunHotCorner(corner);
+            return 0;
+        }
+        case WM_MOUSEACTIVATE:
+            return MA_NOACTIVATE;
+        case WM_DESTROY:
+            RemovePropW(h, L"armed");
+            break;
+        }
+        return DefWindowProcW(h, m, w, l);
+    }
+    HWND w_[4] = {};
+    bool shown_ = true;
+};
+
+std::unique_ptr<HotCorners> g_corners;
+std::unique_ptr<PerfOverlay> g_perf;
+
+// ---- Benchmark: a scripted run through the parts that animate, with every frame timed.
+struct Bench {
+    bool on = false;
+    bool headless = false;      // started from the command line: write the report and quit
+    std::wstring reportPath;
+    double start = 0, seconds = 20;
+    int phase = -1;
+    double phaseStart = 0;
+    double lastToggle = 0;
+    int lastPage = -1;
+    std::vector<double> phaseFrames[6];
+    Gfx::Timing phaseTimes[6], timesAtStart;
+    std::vector<double> intervals[6];
+    double lastFrameAt = 0;
+    double cpuStart = 0;
+    double wsStart = 0, privStart = 0, wsPeak = 0, privPeak = 0;
+    std::vector<std::pair<double, double>> memSamples; // seconds, private MB
+    Config saved;
+    bool soak = false;
+    // Idle test
+    bool idle = false;
+    double idleStart = 0, idleSeconds = 60;
+    uint64_t wakeups = 0, messages = 0, timers = 0, frames = 0;
+    FILETIME k0 = {}, u0 = {};
+} g_bench;
+
+// ---- Snapshot (tests): stages each part of MacClone and saves every visible window as a PNG, plus
+// a list of where each one sits on the screen, so the test can put the screenshots together.
+struct Snapshot {
+    bool on = false;
+    std::wstring dir;
+    int stage = -1;
+    FILE* list = nullptr;
+} g_snap;
+
+// ---- Self-test (tests): real mouse messages on the dock, the notification parser and the
+// notification path into MacClone's banners. Writes a report and quits.
+struct SelfTest {
+    bool on = false;
+    std::wstring reportPath;
+    int step = 0;
+    int launchesBefore = 0;
+    std::vector<std::wstring> lines;
+    int failed = 0;
+    void Check(bool ok, const std::wstring& what) {
+        lines.push_back(std::wstring(ok ? L"PASS  " : L"FAIL  ") + what);
+        if (!ok) ++failed;
+    }
+} g_test;
+
+const wchar_t* kSnapStages[] = {L"desktop",        L"controlcenter",  L"calendar",       L"logomenu",       L"launcher-search",
+                                L"launcher-grid",  L"settings-modules", L"settings-look", L"settings-dock",  L"settings-notify", L"settings-winanim",
+                                L"settings-system", L"settings-about", L"banner",        L"alert",          L"intro-hello",
+                                L"intro-tips",     L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings"};
+
+const wchar_t* kPhaseNames[6] = {L"Dock: pointer sweeps (magnify)", L"Control Center + calendar open/close",
+                                 L"Launcher grid: page slides",     L"Settings: page and module changes",
+                                 L"Stress: dock ASCII background + full redraw of every window", L"Soak"};
+
+double Percentile(std::vector<double> v, double p) {
+    if (v.empty()) return 0;
+    std::sort(v.begin(), v.end());
+    const size_t i = std::min(v.size() - 1, static_cast<size_t>(p * (v.size() - 1) + 0.5));
+    return v[i];
+}
+
+uint64_t Ft(const FILETIME& f) { return (static_cast<uint64_t>(f.dwHighDateTime) << 32) | f.dwLowDateTime; }
+
+} // namespace
+
+// ---------------------------------------------------------------------------------------------
+
+glass::Style AppGlassStyle() {
+    const Config& c = App::Get().Cfg();
+    glass::Style s;
+    s.blur = static_cast<float>(c.blur);
+    s.tint = c.tint / 100.0f;
+    s.dark = App::Get().Dark();
+    return s;
+}
+
+App& App::Get() {
+    static App app;
+    return app;
+}
+
+int App::Run(const std::wstring& cmdLine) {
+    if (!Init(cmdLine)) {
+        Shutdown();
+        return exitCode_ ? exitCode_ : 3;
+    }
+    Loop();
+    Shutdown();
+    return exitCode_;
+}
+
+bool App::InitTool(bool layered) {
+    if (tool_) return true; // already set up (the screenshot run shows two windows in turn)
+    using SetCtx = BOOL(WINAPI*)(HANDLE);
+    if (auto f = reinterpret_cast<SetCtx>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetProcessDpiAwarenessContext")))
+        f(reinterpret_cast<HANDLE>(-4));
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    WNDCLASSEXW wc = {};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = Proc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"MacClone.Tool";
+    RegisterClassExW(&wc);
+    hwnd_ = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"MacClone Setup", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr,
+                            wc.hInstance, nullptr);
+    if (!hwnd_) return false;
+    tool_ = true;
+    if (layered) Gfx::Get().ForceLayered();
+    if (!Gfx::Get().Init()) return false;
+    UpdateMonitor();
+    UpdateTheme();
+    glass::Glass::Get().Start(hwnd_, glass::kWallpaper);
+    return true;
+}
+
+int App::RunTool() {
+    Loop();
+    return exitCode_;
+}
+
+void App::Quit(int code) {
+    exitCode_ = code;
+    quit_ = true;
+    PostMessageW(hwnd_, WM_NULL, 0, 0);
+}
+
+bool App::Init(const std::wstring& cmd) {
+    const bool safeNotice = HasArg(cmd, L"--safe-notice");
+    using SetCtx = BOOL(WINAPI*)(HANDLE);
+    if (auto f = reinterpret_cast<SetCtx>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetProcessDpiAwarenessContext")))
+        f(reinterpret_cast<HANDLE>(-4)); // per-monitor v2
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (!safeNotice) crash::Install();
+
+    cfg_.Load();
+    mc::SetIndonesian(cfg_.indonesian);
+    ui::SetAccent(cfg_.accent);
+    ui::SetFontFamily(cfg_.uiFont);
+    mc::Log(L"MacClone %ls starting (%ls)", MACCLONE_VERSION, cmd.c_str());
+
+    WNDCLASSEXW wc = {};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = Proc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = kShellClass;
+    RegisterClassExW(&wc);
+    // A real hidden top-level window: the watchdog checks that it answers, and it hears about
+    // log off, theme changes and the shell restarting.
+    hwnd_ = CreateWindowExW(WS_EX_TOOLWINDOW, kShellClass, L"MacClone", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, wc.hInstance, nullptr);
+    if (!hwnd_) {
+        mc::Log(L"Could not create the main window (%lu)", GetLastError());
+        return false;
+    }
+
+    if (HasArg(cmd, L"--layered") || HasArg(cmd, L"--snapshot")) Gfx::Get().ForceLayered();
+    if (!Gfx::Get().Init()) {
+        mc::Log(L"Graphics could not start (Direct3D 11 / DirectComposition)");
+        return false;
+    }
+    UpdateMonitor();
+    UpdateTheme();
+    menu_ = std::make_unique<MenuPopup>();
+    menu_->Create();
+
+    if (safeNotice) {
+        // Safe mode: MacClone crashed 3 times in 2 minutes. The taskbar is back; explain, offer a retry.
+        recovery::RestoreSystem();
+        ShowAlert(mc::T(L"MacClone dihentikan sementara", L"MacClone was stopped for now"),
+                  mc::T(L"MacClone berhenti tiba-tiba 3 kali dalam 2 menit, jadi untuk sementara dimatikan. Taskbar Windows sudah "
+                        L"kembali seperti biasa dan tidak ada yang berubah di Windows. Catatan kejadiannya ada di folder log.",
+                        L"MacClone stopped unexpectedly 3 times in 2 minutes, so it is off for now. The Windows taskbar is back and "
+                        L"nothing in Windows was changed. The details are in the logs folder."),
+                  {mc::T(L"Coba Lagi", L"Try Again"), mc::T(L"Buka Folder Log", L"Open Logs"), mc::T(L"Tutup", L"Close")},
+                  [this](int b) {
+                      if (b == 0) apps::OpenAsync(mc::ExePath());
+                      if (b == 1) apps::OpenAsync(mc::DataDir() + L"\\logs");
+                      Quit(0);
+                  },
+                  true);
+        return true;
+    }
+
+    glass::Glass::Get().Start(hwnd_, cfg_.glass);
+    Gfx::Get().SetExcludeFromCapture(cfg_.glass == glass::kLive);
+    sys::Start(hwnd_);
+    taskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
+    shellHookMsg_ = RegisterWindowMessageW(L"SHELLHOOK");
+    RegisterShellHookWindow(hwnd_);
+    fgHook_ = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, WinEventProc, 0, 0,
+                              WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    powerNotify_ = RegisterPowerSettingNotification(hwnd_, &kPowerSaving, DEVICE_NOTIFY_WINDOW_HANDLE);
+    // The battery level and the charger: Windows tells us when either changes, so the menu bar
+    // stays live without any polling.
+    batteryNotify_ = RegisterPowerSettingNotification(hwnd_, &kBatteryPercent, DEVICE_NOTIFY_WINDOW_HANDLE);
+    sourceNotify_ = RegisterPowerSettingNotification(hwnd_, &kPowerSource, DEVICE_NOTIFY_WINDOW_HANDLE);
+
+    topSlot_ = std::make_unique<AppBarSlot>();
+    bottomSlot_ = std::make_unique<AppBarSlot>();
+    topSlot_->Create(ABE_TOP);
+    bottomSlot_->Create(ABE_BOTTOM);
+    topSlot_->Listen(true); // hears when a full-screen app opens or closes
+
+    ApplyModules();
+    if (cfg_.hideTaskbar) HideTaskbar();
+    RegisterHotkeys();
+    UpdateReservedSpace();
+    CheckFullscreen();
+    UpdateGlassInterest();
+
+    if (HasArg(cmd, L"--recovered"))
+        Notify(mc::T(L"MacClone jalan lagi", L"MacClone is back"),
+               mc::T(L"Tadi sempat berhenti, taskbar sudah dijaga.", L"It stopped for a moment; the taskbar was kept safe."));
+    if (!cfg_.firstRunDone && !HasArg(cmd, L"--bench") && !HasArg(cmd, L"--idle-test")) ShowIntro();
+    if (HasArg(cmd, L"--settings")) OpenSettings();
+
+    if (HasArg(cmd, L"--bench")) {
+        g_bench.headless = true;
+        g_bench.reportPath = ArgAfter(cmd, L"--report");
+        const std::wstring secs = ArgAfter(cmd, L"--bench");
+        g_bench.seconds = secs.empty() ? 20 : std::max(10.0, _wtof(secs.c_str()));
+        g_bench.soak = HasArg(cmd, L"--soak");
+        SetTimer(hwnd_, kTimerStartBench, 3000, nullptr); // let start-up settle first
+    }
+    if (HasArg(cmd, L"--snapshot")) {
+        g_snap.on = true;
+        g_snap.dir = ArgAfter(cmd, L"--snapshot");
+        cfg_.firstRunDone = true;
+        SetTimer(hwnd_, kTimerSnapshot, 2500, nullptr);
+    }
+    if (HasArg(cmd, L"--selftest")) {
+        g_test.on = true;
+        g_test.reportPath = ArgAfter(cmd, L"--report");
+        cfg_.firstRunDone = true;
+        SetTimer(hwnd_, kTimerSelfTest, 4000, nullptr);
+    }
+    if (HasArg(cmd, L"--idle-test")) {
+        const std::wstring secs = ArgAfter(cmd, L"--idle-test");
+        g_bench.idleSeconds = secs.empty() ? 60 : std::max(5.0, _wtof(secs.c_str()));
+        g_bench.reportPath = ArgAfter(cmd, L"--report");
+        SetTimer(hwnd_, kTimerIdleTest, 5000, nullptr); // start measuring after start-up settles
+    }
+    return true;
+}
+
+void App::Shutdown() {
+    if (hwnd_) {
+        UnregisterHotKey(hwnd_, kHotkeyLauncher);
+        DeregisterShellHookWindow(hwnd_);
+    }
+    if (fgHook_) UnhookWinEvent(fgHook_);
+    if (showHook_) UnhookWinEvent(showHook_);
+    fgHook_ = showHook_ = nullptr;
+    if (powerNotify_) UnregisterPowerSettingNotification(powerNotify_);
+    if (batteryNotify_) UnregisterPowerSettingNotification(batteryNotify_);
+    if (sourceNotify_) UnregisterPowerSettingNotification(sourceNotify_);
+    powerNotify_ = batteryNotify_ = sourceNotify_ = nullptr;
+    winanim_.reset();
+    g_corners.reset();
+    g_perf.reset();
+    if (topSlot_) topSlot_->Remove();
+    if (bottomSlot_) bottomSlot_->Remove();
+    sys::Stop();
+    notify::Feed::Get().Stop();
+    glass::Glass::Get().Stop();
+    alerts_.clear();
+    settings_.reset();
+    intro_.reset();
+    banner_.reset();
+    launcher_.reset();
+    cal_.reset();
+    cc_.reset();
+    dock_.reset();
+    bar_.reset();
+    menu_.reset();
+    // Put Windows back exactly as it was.
+    recovery::RestoreSystem();
+    if (hwnd_) DestroyWindow(hwnd_);
+    hwnd_ = nullptr;
+    mc::Log(L"MacClone ended (code %d)", exitCode_);
+}
+
+// ---- modules ---------------------------------------------------------------------------------
+
+void App::ApplyModules() {
+    // A module that is off has no window, no timer and no hook.
+    if (cfg_.modMenuBar && !bar_) {
+        bar_ = std::make_unique<MenuBar>();
+        if (!bar_->Create()) bar_.reset();
+    } else if (!cfg_.modMenuBar && bar_) {
+        bar_.reset();
+    }
+    if (cfg_.modDock && !dock_) {
+        dock_ = std::make_unique<Dock>();
+        if (!dock_->Create()) dock_.reset();
+    } else if (!cfg_.modDock && dock_) {
+        dock_.reset();
+    }
+    if (cfg_.modControlCenter && !cc_) {
+        cc_ = std::make_unique<ControlCenter>();
+        if (!cc_->Create()) cc_.reset();
+    } else if (!cfg_.modControlCenter && cc_) {
+        cc_.reset();
+    }
+    const bool wantCal = cfg_.modMenuBar || cfg_.modNotifications;
+    if (wantCal && !cal_) {
+        cal_ = std::make_unique<CalendarPanel>();
+        if (!cal_->Create()) cal_.reset();
+    } else if (!wantCal && cal_) {
+        cal_.reset();
+    }
+    if (cfg_.modLauncher && !launcher_) {
+        launcher_ = std::make_unique<Launcher>();
+        if (launcher_->Create()) launcher_->Reindex(); // index in the background so the first open is instant
+        else launcher_.reset();
+    } else if (!cfg_.modLauncher && launcher_) {
+        launcher_.reset();
+    }
+    if (cfg_.modNotifications && !banner_) {
+        banner_ = std::make_unique<Banner>();
+        if (!banner_->Create()) banner_.reset();
+    } else if (!cfg_.modNotifications && banner_) {
+        banner_.reset();
+    }
+    // Notifications from other apps, read from Windows' own list (no admin, nothing injected).
+    if (cfg_.modNotifications && cfg_.notifyOtherApps) notify::Feed::Get().Start(hwnd_);
+    else notify::Feed::Get().Stop();
+    ApplyWindowsBanners();
+    if (cfg_.modHotCorners && !g_corners) {
+        g_corners = std::make_unique<HotCorners>();
+        g_corners->Create();
+    } else if (!cfg_.modHotCorners && g_corners) {
+        g_corners.reset();
+    }
+    if (cfg_.modPerfOverlay && !g_perf) {
+        g_perf = std::make_unique<PerfOverlay>();
+        if (g_perf->Create()) g_perf->Start();
+        else g_perf.reset();
+    } else if (!cfg_.modPerfOverlay && g_perf) {
+        g_perf.reset();
+    }
+    const bool wantAnim = cfg_.winAnim && cfg_.winAnimWarned;
+    if (wantAnim && !winanim_) winanim_ = std::make_unique<WinAnim>();
+    if (winanim_) winanim_->ApplyConfig();
+    if (!wantAnim) winanim_.reset();
+}
+
+void App::ApplyConfig() {
+    mc::SetIndonesian(cfg_.indonesian);
+    ui::SetAccent(cfg_.accent);
+    ui::SetFontFamily(cfg_.uiFont);
+    UpdateTheme();
+    if (glass::Glass::Get().Requested() != cfg_.glass) {
+        glass::Glass::Get().Stop();
+        glass::Glass::Get().Start(hwnd_, cfg_.glass);
+    }
+    Gfx::Get().SetExcludeFromCapture(cfg_.glass == glass::kLive);
+    ApplyModules();
+    if (dock_) {
+        dock_->Relayout();
+        dock_->ConfigureBackground();
+    }
+    if (bar_) {
+        bar_->Relayout();
+        bar_->RestartClock();
+    }
+    if (cfg_.hideTaskbar && !taskbar::HiddenByUs()) HideTaskbar();
+    if (!cfg_.hideTaskbar && taskbar::HiddenByUs()) ShowTaskbar();
+    RegisterHotkeys();
+    UpdateReservedSpace();
+    CheckFullscreen();
+    UpdateGlassInterest();
+    for (Surface* s : Gfx::Get().Surfaces()) s->Invalidate();
+}
+
+// ---- taskbar ---------------------------------------------------------------------------------
+
+void App::HideTaskbar() {
+    taskbar::Hide();
+    // Windows sometimes shows the taskbar again (Start menu, explorer restart). Instead of checking
+    // on a timer, listen for explorer's windows being shown.
+    if (showHook_) UnhookWinEvent(showHook_);
+    showHook_ = nullptr;
+    DWORD pid = 0;
+    if (HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr)) GetWindowThreadProcessId(tray, &pid);
+    if (pid)
+        showHook_ = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, nullptr, WinEventProc, pid, 0, WINEVENT_OUTOFCONTEXT);
+}
+
+void App::ShowTaskbar() {
+    if (showHook_) UnhookWinEvent(showHook_);
+    showHook_ = nullptr;
+    taskbar::Restore();
+}
+
+void App::RestoreTaskbarNow() {
+    cfg_.hideTaskbar = false;
+    cfg_.Save();
+    ShowTaskbar();
+    Notify(mc::T(L"Taskbar Windows kembali", L"Windows taskbar restored"),
+           mc::T(L"Bisa disembunyikan lagi di Pengaturan > Sistem.", L"You can hide it again in Settings > System."));
+}
+
+void App::PeekTray() {
+    taskbar::PeekTray();
+    SetTimer(hwnd_, kTimerPeek, 8500, nullptr);
+}
+
+// ---- geometry --------------------------------------------------------------------------------
+
+void App::UpdateMonitor() {
+    monitor_ = MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    MONITORINFO mi = {sizeof(mi)};
+    GetMonitorInfoW(monitor_, &mi);
+    monRect_ = mi.rcMonitor;
+    UINT dpi = 96;
+    using GetDpi = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
+    static GetDpi getDpi = [] {
+        HMODULE m = LoadLibraryW(L"shcore.dll");
+        return m ? reinterpret_cast<GetDpi>(GetProcAddress(m, "GetDpiForMonitor")) : nullptr;
+    }();
+    UINT dx = 96, dy = 96;
+    if (getDpi && SUCCEEDED(getDpi(monitor_, 0, &dx, &dy))) dpi = dx;
+    monScale_ = dpi / 96.0f;
+}
+
+int App::MenuBarHeight() const { return bar_ ? bar_->HeightPx() : 0; }
+
+RECT App::WorkRect() const {
+    RECT r = monRect_;
+    r.top += MenuBarHeight();
+    if (dock_) r.bottom -= dock_->ReservedHeight();
+    return r;
+}
+
+void App::UpdateReservedSpace() {
+    if (!topSlot_) return;
+    topSlot_->SetThickness(bar_ && !fullscreen_ ? MenuBarHeight() : 0);
+    bottomSlot_->SetThickness(dock_ && cfg_.reserveSpace && !cfg_.autoHide ? dock_->ReservedHeight() : 0);
+}
+
+void App::OnPowerChanged() {
+    if (!sys::RefreshPower()) return;
+    ++powerEvents_;
+    if (bar_) bar_->OnStatus();
+    if (cc_) cc_->OnStatus();
+    if (dock_) dock_->ConfigureBackground(); // pause-on-battery may now apply
+}
+
+void App::UpdateTheme() {
+    const bool d = cfg_.theme == 0 ? apps::SystemUsesDarkTheme() : cfg_.theme == 2;
+    if (d != dark_ || true) {
+        dark_ = d;
+        ui::SetDark(dark_);
+        for (Surface* s : Gfx::Get().Surfaces()) s->Invalidate();
+    }
+}
+
+void App::UpdateGlassInterest() {
+    std::vector<RECT> rects;
+    for (Surface* s : Gfx::Get().Surfaces()) {
+        if (auto* g = dynamic_cast<GlassSource*>(s)) g->GlassRects(rects);
+        else if (s->Visible() && s != g_perf.get()) rects.push_back(s->ScreenRect()); // panels, Settings, launcher
+    }
+    glass::Glass::Get().SetInterest(rects);
+    glassDirty_ = false;
+}
+
+// ---- panels ----------------------------------------------------------------------------------
+
+void App::CloseTransientPanels(Surface* except) {
+    if (cc_ && cc_.get() != except) cc_->Close();
+    if (cal_ && cal_.get() != except) cal_->Close();
+    if (launcher_ && launcher_.get() != except) launcher_->Close();
+    if (menu_ && menu_.get() != except && menu_->IsOpen()) menu_->Close();
+}
+
+void App::ToggleControlCenter() {
+    if (!cc_) return;
+    if (cc_->IsOpen()) {
+        cc_->Close();
+        return;
+    }
+    CloseTransientPanels(cc_.get());
+    cc_->OpenAt(bar_ ? bar_->PanelAnchor(0) : POINT{monRect_.right - 8, monRect_.top});
+}
+
+void App::ToggleCalendar() {
+    if (!cal_) return;
+    if (cal_->IsOpen()) {
+        cal_->Close();
+        return;
+    }
+    CloseTransientPanels(cal_.get());
+    cal_->OpenAt(bar_ ? bar_->PanelAnchor(1) : POINT{monRect_.right - 8, monRect_.top});
+}
+
+void App::ToggleLauncher(bool grid) {
+    if (!launcher_) return;
+    if (launcher_->IsOpen() && launcher_->Grid() == grid) {
+        launcher_->Close();
+        return;
+    }
+    CloseTransientPanels(launcher_.get());
+    launcher_->Open(grid);
+}
+
+void App::OpenSettings(int page) {
+    if (!settings_) {
+        settings_ = std::make_unique<SettingsWindow>();
+        if (!settings_->Create()) {
+            settings_.reset();
+            return;
+        }
+    }
+    settings_->Open(page);
+}
+
+void App::ShowIntro() {
+    if (!intro_) {
+        intro_ = std::make_unique<Intro>();
+        if (!intro_->Create()) {
+            intro_.reset();
+            return;
+        }
+    }
+    intro_->Play();
+}
+
+void App::ApplyWindowsBanners() {
+    const bool hide = cfg_.modNotifications && cfg_.notifyOtherApps && cfg_.hideWindowsBanners &&
+                      notify::Feed::Get().Working();
+    if (hide) notify::HideWindowsBanners(notify::Feed::Get().KnownApps());
+    else if (notify::WindowsBannersHidden()) notify::RestoreWindowsBanners();
+}
+
+void App::OnToasts() {
+    for (auto& t : notify::Feed::Get().Take()) {
+        Notice n;
+        n.title = t.app.empty() || t.app == t.title ? t.title : t.app + L": " + t.title;
+        n.body = t.body;
+        GetLocalTime(&n.when);
+        notices_.push_back(n);
+        if (notices_.size() > 50) notices_.erase(notices_.begin());
+        if (banner_ && !sys::DoNotDisturb() && !game_) banner_->Push(t.title, t.body, t.app, t.aumid, &t.icon);
+    }
+    if (cal_) cal_->Refresh();
+    ApplyWindowsBanners(); // also covers an app that notified for the first time
+    if (settings_) settings_->Invalidate();
+}
+
+namespace {
+// A press and release on a window, as the mouse would send them (the release runs ReleaseCapture,
+// which is where the dock lost its clicks before).
+void ClickAt(HWND h, POINT p) {
+    const LPARAM at = MAKELPARAM(p.x, p.y);
+    SendMessageW(h, WM_MOUSEMOVE, 0, at);
+    SendMessageW(h, WM_LBUTTONDOWN, MK_LBUTTON, at);
+    SendMessageW(h, WM_LBUTTONUP, 0, at);
+}
+} // namespace
+
+void App::SelfTestStep() {
+    auto& t = g_test;
+    switch (t.step++) {
+    case 0: {
+        // 1. Toast payloads as apps send them.
+        auto texts = notify::ToastTexts(
+            "<toast launch=\"x\"><visual><binding template=\"ToastGeneric\"><text>Rina</text>"
+            "<text>Nanti jadi ketemu jam 4? &amp; bawa &#x1F382; &lt;3</text>"
+            "<text placement=\"attribution\">via Discord</text></binding></visual></toast>");
+        t.Check(texts.size() == 2 && texts[0] == L"Rina" &&
+                    texts[1] == L"Nanti jadi ketemu jam 4? & bawa \U0001F382 <3",
+                L"toast text: title, body, entities, emoji, attribution left out");
+        texts = notify::ToastTexts("<toast><visual><binding template=\"ToastText02\"><text id=\"1\"><![CDATA[Build <ok>]]></text>"
+                                   "<text id=\"2\"/><text id=\"3\">line\none</text></binding></visual></toast>");
+        t.Check(texts.size() == 2 && texts[0] == L"Build <ok>" && texts[1] == L"line one",
+                L"toast text: CDATA, empty text, line breaks");
+        t.Check(notify::ToastTexts("<toast><visual><binding><texture/></binding></visual></toast>").empty(),
+                L"toast text: no <text> gives nothing");
+        // 2. The dock's Apps icon: a click must open the launcher.
+        POINT p{};
+        std::wstring name;
+        const bool have = dock_ && dock_->TestPoint(0, &p, &name);
+        t.Check(have, L"dock has an Apps icon to click");
+        if (have) ClickAt(dock_->Hwnd(), p);
+        SetTimer(hwnd_, kTimerSelfTest, 1500, nullptr);
+        break;
+    }
+    case 1: {
+        t.Check(launcher_ && launcher_->Visible(), L"dock click on Apps opens the launcher");
+        if (launcher_ && launcher_->Visible()) ToggleLauncher(false);
+        // 3. A pinned app: a click must launch it.
+        POINT p{};
+        std::wstring name;
+        const bool have = dock_ && dock_->TestPoint(1, &p, &name);
+        t.Check(have, L"dock has a pinned app to click (" + name + L")");
+        t.launchesBefore = dock_ ? dock_->LaunchCount() : 0;
+        if (have) ClickAt(dock_->Hwnd(), p);
+        // 4. A notification from another app goes into the list and onto a banner.
+        notify::Toast toast;
+        toast.aumid = L"com.squirrel.Discord.Discord";
+        toast.app = L"Discord";
+        toast.title = L"Rina";
+        toast.body = L"Test message";
+        notify::Feed::Get().Start(hwnd_);
+        notify::Feed::Get().InjectForTest(toast);
+        SetTimer(hwnd_, kTimerSelfTest, 2500, nullptr);
+        break;
+    }
+    case 2: {
+        t.Check(dock_ && dock_->LaunchCount() == t.launchesBefore + 1, L"dock click on a pinned app launches it");
+        t.Check(!notices_.empty() && notices_.back().title == L"Discord: Rina", L"other app's notification reaches the list");
+        t.Check(banner_ && banner_->Visible(), L"other app's notification shows a banner");
+        t.lines.push_back(L"INFO  notification reader: " + notify::Feed::Get().Status());
+        // 5. Settings toggles: the knob moves over several frames, with no big first jump.
+        {
+            float x = 0, v = 0;
+            int frames = 0;
+            float first = 0, peak = 0;
+            while (mc::SpringStep(x, v, 1.0f, 26.0f, 0.82f, 1.0f / 60) && frames < 600) {
+                if (++frames == 1) first = x;
+                peak = std::max(peak, x);
+            }
+            t.Check(frames >= 8 && frames <= 40 && first < 0.15f && peak < 1.06f,
+                    L"toggle knob slides over " + std::to_wstring(frames) + L" frames at 60 Hz (first step " +
+                        std::to_wstring(static_cast<int>(first * 100)) + L"%, overshoot " +
+                        std::to_wstring(static_cast<int>(std::max(0.0f, peak - 1) * 100)) + L"%)");
+        }
+        // 6. Banners: four arrive at once, three stay on screen as separate cards stacked downward.
+        if (banner_) {
+            banner_->Show(false);
+            for (int i = 0; i < 4; ++i) banner_->Push(L"Test " + std::to_wstring(i), L"Banner stack test");
+            std::vector<RECT> rs = banner_->CardRects();
+            bool stacked = rs.size() == 3;
+            for (size_t i = 1; stacked && i < rs.size(); ++i) stacked = rs[i].top > rs[i - 1].top;
+            t.Check(stacked, L"banners: newest three shown, stacked top to bottom (" + std::to_wstring(rs.size()) + L" shown)");
+        }
+        // 7. Battery: a power event from Windows is handled (Wine reports no battery, so nothing changes).
+        SendMessageW(hwnd_, WM_POWERBROADCAST, PBT_APMPOWERSTATUSCHANGE, 0);
+        t.Check(batteryNotify_ != nullptr && sourceNotify_ != nullptr, L"battery level and charger events registered with Windows");
+        SetTimer(hwnd_, kTimerSelfTest, 6500, nullptr);
+        break;
+    }
+    default: {
+        KillTimer(hwnd_, kTimerSelfTest);
+        t.Check(banner_ && !banner_->Visible(), L"banners leave by themselves after 5 seconds");
+        if (!t.reportPath.empty()) {
+            FILE* f = _wfopen(t.reportPath.c_str(), L"w, ccs=UTF-8");
+            if (f) {
+                fwprintf(f, L"MacClone self-test: %d failed\n", t.failed);
+                for (const auto& l : t.lines) fwprintf(f, L"%ls\n", l.c_str());
+                fclose(f);
+            }
+        }
+        Quit(t.failed ? 1 : 0);
+        break;
+    }
+    }
+}
+
+void App::Notify(const std::wstring& title, const std::wstring& body) {
+    Notice n;
+    n.title = title;
+    n.body = body;
+    GetLocalTime(&n.when);
+    notices_.push_back(n);
+    if (notices_.size() > 50) notices_.erase(notices_.begin());
+    if (cal_) cal_->Refresh();
+    // Do Not Disturb keeps the list but shows no banner.
+    if (banner_ && !sys::DoNotDisturb() && !game_) banner_->Push(title, body);
+}
+
+void App::ShowAlert(const std::wstring& title, const std::wstring& body, std::vector<std::wstring> buttons,
+                    std::function<void(int)> onDone, bool warning) {
+    alerts_.erase(std::remove_if(alerts_.begin(), alerts_.end(), [](const std::unique_ptr<Alert>& a) { return a->Done(); }), alerts_.end());
+    auto a = std::make_unique<Alert>();
+    if (a->Create(title, body, std::move(buttons), std::move(onDone), warning)) alerts_.push_back(std::move(a));
+}
+
+void App::ReindexApps() {
+    if (launcher_) launcher_->Reindex();
+}
+
+void App::RunHotCorner(int corner) {
+    if (corner < 0 || corner > 3 || game_ || fullscreen_) return;
+    switch (cfg_.hotCorner[corner]) {
+    case 1: ToggleLauncher(true); break;
+    case 2: ToggleControlCenter(); break;
+    case 3: { // show the desktop (Win+D)
+        INPUT in[4] = {};
+        for (auto& i : in) i.type = INPUT_KEYBOARD;
+        in[0].ki.wVk = VK_LWIN;
+        in[1].ki.wVk = 'D';
+        in[2].ki.wVk = 'D';
+        in[2].ki.dwFlags = KEYEVENTF_KEYUP;
+        in[3].ki.wVk = VK_LWIN;
+        in[3].ki.dwFlags = KEYEVENTF_KEYUP;
+        SendInput(4, in, sizeof(INPUT));
+        break;
+    }
+    case 4: sys::Lock(); break;
+    case 5: ToggleCalendar(); break;
+    case 6: { // all windows (Win+Tab)
+        INPUT in[4] = {};
+        for (auto& i : in) i.type = INPUT_KEYBOARD;
+        in[0].ki.wVk = VK_LWIN;
+        in[1].ki.wVk = VK_TAB;
+        in[2].ki.wVk = VK_TAB;
+        in[2].ki.dwFlags = KEYEVENTF_KEYUP;
+        in[3].ki.wVk = VK_LWIN;
+        in[3].ki.dwFlags = KEYEVENTF_KEYUP;
+        SendInput(4, in, sizeof(INPUT));
+        break;
+    }
+    case 7: DefWindowProcW(hwnd_, WM_SYSCOMMAND, SC_MONITORPOWER, 2); break; // screen off
+    default: break;
+    }
+}
+
+// ---- events ----------------------------------------------------------------------------------
+
+void App::RegisterHotkeys() {
+    UnregisterHotKey(hwnd_, kHotkeyLauncher);
+    if (launcher_)
+        if (!RegisterHotKey(hwnd_, kHotkeyLauncher, (cfg_.launcherHotkey == 1 ? MOD_CONTROL : MOD_ALT) | MOD_NOREPEAT, VK_SPACE))
+            mc::Log(L"Launcher shortcut is taken by another app");
+}
+
+void CALLBACK App::WinEventProc(HWINEVENTHOOK hook, DWORD ev, HWND h, LONG obj, LONG child, DWORD, DWORD) {
+    App& a = Get();
+    if (ev == EVENT_SYSTEM_FOREGROUND) {
+        a.OnForeground(h);
+    } else if (ev == EVENT_OBJECT_SHOW && hook == a.showHook_ && obj == OBJID_WINDOW && child == CHILDID_SELF) {
+        if (a.cfg_.hideTaskbar && taskbar::IsTaskbarWindow(h)) PostMessageW(a.hwnd_, WM_MC_TASKBAR, 0, 0);
+    }
+}
+
+void App::OnForeground(HWND h) {
+    if (!h || apps::IsOwnWindow(h)) return;
+    lastApp_ = h;
+    if (bar_) bar_->OnForeground(h);
+    if (dock_) dock_->RequestRefresh();
+    CheckFullscreen();
+}
+
+static bool LooksLikeGame(HWND h) {
+    QUERY_USER_NOTIFICATION_STATE st;
+    if (SUCCEEDED(SHQueryUserNotificationState(&st)) && st == QUNS_RUNNING_D3D_FULL_SCREEN) return true;
+    wchar_t cls[96] = {};
+    GetClassNameW(h, cls, 96);
+    const wchar_t* engines[] = {L"UnrealWindow", L"UnityWndClass", L"SDL_app", L"GLFW30", L"CryENGINE", L"Valve001", L"SDL_Window",
+                                L"LaunchUnrealUWindowsClient", L"RiotWindowClass", L"Godot_Engine", L"TankWindowClass"};
+    for (const wchar_t* e : engines)
+        if (!lstrcmpiW(cls, e)) return true;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    if (HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+        wchar_t path[MAX_PATH * 2];
+        DWORD n = MAX_PATH * 2;
+        std::wstring s;
+        if (QueryFullProcessImageNameW(p, 0, path, &n)) s = mc::ToLower(std::wstring(path, n));
+        CloseHandle(p);
+        const wchar_t* dirs[] = {L"\\steamapps\\", L"\\epic games\\", L"\\riot games\\", L"\\xboxgames\\", L"\\gog galaxy\\games\\",
+                                 L"\\ubisoft game launcher\\games\\", L"\\ea games\\", L"\\battle.net\\", L"\\hoyoplay\\games\\"};
+        for (const wchar_t* d : dirs)
+            if (s.find(d) != std::wstring::npos) return true;
+    }
+    return false;
+}
+
+void App::CheckFullscreen() {
+    HWND fg = GetForegroundWindow();
+    const bool fs = fg && !apps::IsOwnWindow(fg) && apps::IsFullscreen(fg);
+    const bool game = fs && LooksLikeGame(fg);
+    const bool changed = fs != fullscreen_ || game != game_;
+    fullscreen_ = fs;
+    game_ = game;
+    // By default the dock and menu bar stay on top of full-screen apps, like the Windows taskbar.
+    const bool hide = fs && (cfg_.hideInFullscreen || (cfg_.hideInGames && game));
+    if (bar_) bar_->SetSuppressed(hide);
+    if (dock_) dock_->SetSuppressed(hide);
+    if (g_corners) g_corners->SetShown(!game);
+    if (changed) {
+        if (dock_) dock_->ConfigureBackground(); // pauses or resumes its animation
+        UpdateReservedSpace();
+        if (hide) CloseTransientPanels();
+        GlassChanged();
+    }
+}
+
+LRESULT CALLBACK App::Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    App& a = Get();
+    if (!a.hwnd_ && m == WM_NCCREATE) a.hwnd_ = h; // messages arrive before CreateWindowEx returns
+    if (a.hwnd_ == h) return a.Handle(m, w, l);
+    return DefWindowProcW(h, m, w, l);
+}
+
+LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
+    if (m == shellHookMsg_ && shellHookMsg_) {
+        switch (w & 0x7FFF) {
+        case HSHELL_WINDOWCREATED:
+        case HSHELL_WINDOWDESTROYED:
+        case HSHELL_REDRAW:
+        case HSHELL_WINDOWREPLACED:
+        case HSHELL_GETMINRECT:
+            if (dock_) dock_->RequestRefresh();
+            break;
+        case HSHELL_WINDOWACTIVATED:
+            OnForeground(reinterpret_cast<HWND>(l));
+            break;
+        case HSHELL_FLASH:
+            if (dock_) dock_->BounceFor(apps::DescribeWindow(reinterpret_cast<HWND>(l)).key);
+            break;
+        }
+        return 0;
+    }
+    if (m == taskbarCreated_ && taskbarCreated_) {
+        // Explorer restarted: hide its new taskbar again and re-register with the shell.
+        mc::Log(L"Explorer restarted");
+        if (cfg_.hideTaskbar) HideTaskbar();
+        RegisterShellHookWindow(hwnd_);
+        if (topSlot_) {
+            topSlot_->Remove();
+            bottomSlot_->Remove();
+            topSlot_->Create(ABE_TOP);
+            bottomSlot_->Create(ABE_BOTTOM);
+            topSlot_->Listen(true);
+        }
+        UpdateReservedSpace();
+        return 0;
+    }
+    switch (m) {
+    case WM_MC_GLASS:
+        if (glass::Glass::Get().OnCaptureMessage())
+            for (Surface* s : Gfx::Get().Surfaces())
+                if (dynamic_cast<GlassSource*>(s) || s->Visible()) s->Invalidate();
+        return 0;
+    case WM_MC_STATUS:
+        if (bar_) bar_->OnStatus();
+        if (cc_) cc_->OnStatus();
+        return 0;
+    case WM_MC_NETWORKS:
+        if (bar_) bar_->OnNetworks();
+        if (cc_) cc_->OnNetworks();
+        return 0;
+    case WM_MC_ICONS:
+        if (dock_) dock_->OnIconsLoaded();
+        return 0;
+    case WM_MC_STACK:
+        if (dock_) dock_->OnFolderLoaded();
+        return 0;
+    case WM_MC_APPINDEX:
+        if (launcher_) launcher_->OnIndexReady();
+        return 0;
+    case WM_MC_FOREGROUND:
+        OnForeground(reinterpret_cast<HWND>(l));
+        return 0;
+    case WM_MC_TASKBAR:
+        if (cfg_.hideTaskbar) taskbar::KeepHidden();
+        return 0;
+    case WM_MC_TOASTS:
+        OnToasts();
+        return 0;
+    case WM_MC_COMMAND:
+        switch (w) {
+        case MC_CMD_QUIT: Quit(0); break;
+        case MC_CMD_SETTINGS: OpenSettings(); break;
+        case MC_CMD_LAUNCHER: ToggleLauncher(false); break;
+        case MC_CMD_INTRO: ShowIntro(); break;
+        }
+        return 0;
+    case kMsgRestoreDone:
+        WinAnimRestoreDone(w);
+        return 0;
+    case WM_HOTKEY:
+        if (w == kHotkeyLauncher) ToggleLauncher(false);
+        return 0;
+    case WM_TIMER:
+        if (w == kTimerPeek) {
+            KillTimer(hwnd_, kTimerPeek);
+            if (cfg_.hideTaskbar) taskbar::KeepHidden();
+        } else if (w == kTimerStartBench) {
+            KillTimer(hwnd_, kTimerStartBench);
+            RunBenchmark();
+        } else if (w == kTimerBench) {
+            BenchStep();
+        } else if (w == kTimerIdleTest) {
+            IdleTestStep();
+        } else if (w == kTimerSnapshot) {
+            SnapshotStep();
+        } else if (w == kTimerSelfTest) {
+            SelfTestStep();
+        }
+        return 0;
+    case WM_POWERBROADCAST:
+        if (w == PBT_POWERSETTINGCHANGE && l) {
+            const auto* ps = reinterpret_cast<const POWERBROADCAST_SETTING*>(l);
+            if (IsEqualGUID(ps->PowerSetting, kPowerSaving) && dock_) dock_->ConfigureBackground();
+            if (IsEqualGUID(ps->PowerSetting, kBatteryPercent) || IsEqualGUID(ps->PowerSetting, kPowerSource)) OnPowerChanged();
+        } else if (w == PBT_APMPOWERSTATUSCHANGE || w == PBT_APMRESUMEAUTOMATIC) {
+            OnPowerChanged();
+        }
+        return TRUE;
+    case WM_SETTINGCHANGE:
+        if (l && !lstrcmpW(reinterpret_cast<const wchar_t*>(l), L"ImmersiveColorSet")) UpdateTheme();
+        if (w == SPI_SETDESKWALLPAPER) glass::Glass::Get().ReloadWallpaper();
+        return 0;
+    case WM_DISPLAYCHANGE:
+    case WM_DPICHANGED: {
+        UpdateMonitor();
+        if (bar_) bar_->Relayout();
+        if (dock_) dock_->Relayout();
+        if (g_corners) g_corners->Place();
+        UpdateReservedSpace();
+        glass::Glass::Get().Restart();
+        for (Surface* s : Gfx::Get().Surfaces()) s->Invalidate();
+        return 0;
+    }
+    case WM_QUERYENDSESSION:
+        return TRUE;
+    case WM_ENDSESSION:
+        if (w) {
+            // Logging off or shutting down: put the taskbar back before Windows saves its state.
+            endingSession_ = true;
+            recovery::RestoreSystem();
+        }
+        return 0;
+    case WM_CLOSE:
+        return 0;
+    }
+    return DefWindowProcW(hwnd_, m, w, l);
+}
+
+// ---- frame loop ------------------------------------------------------------------------------
+//
+// Nothing runs while nothing changes: the loop sleeps in MsgWaitForMultipleObjects with no
+// timeout until a message arrives. While something animates, each frame waits for the swap
+// chains' "ready for the next frame" signal, so drawing follows the display's refresh rate.
+
+static const wchar_t* ModuleName(Surface* s) {
+    wchar_t cls[48] = {};
+    GetClassNameW(s->Hwnd(), cls, 48);
+    // Names are static strings so the overlay's per-module table never allocates per frame.
+    static const wchar_t* names[] = {L"dock", L"menubar", L"controlcenter", L"calendar", L"launcher", L"settings", L"menu",
+                                     L"banner", L"alert", L"intro", L"perf", L"other"};
+    const wchar_t* classes[] = {L"MacClone.Dock",     L"MacClone.MenuBar", L"MacClone.ControlCenter", L"MacClone.Calendar",
+                                L"MacClone.Launcher", L"MacClone.Settings", L"MacClone.Menu",         L"MacClone.Banner",
+                                L"MacClone.Alert",    L"MacClone.Intro",   L"MacClone.Perf"};
+    for (size_t i = 0; i < std::size(classes); ++i)
+        if (!wcsncmp(cls, classes[i], wcslen(classes[i]))) return names[i];
+    return names[11];
+}
+
+void App::Loop() {
+    lastFrame_ = mc::Now();
+    std::vector<Surface*> due;
+    due.reserve(32);
+    while (!quit_) {
+        MSG msg;
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            ++g_bench.messages;
+            if (msg.message == WM_TIMER) ++g_bench.timers;
+            if (msg.message == WM_QUIT) quit_ = true;
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        if (quit_) break;
+
+        if (Gfx::Get().Lost()) {
+            if (!Gfx::Get().Recover()) {
+                // The GPU went away (driver update). Try again shortly; the watchdog restarts us if it never comes back.
+                static int fails = 0;
+                if (++fails > 40) Quit(4);
+                MsgWaitForMultipleObjects(0, nullptr, FALSE, 250, QS_ALLINPUT);
+                continue;
+            }
+        }
+        {
+            // Panels opening, closing or being dragged change what the live glass must watch.
+            uint64_t sig = 1469598103934665603ull;
+            for (Surface* s : Gfx::Get().Surfaces())
+                if (s->Visible() && !dynamic_cast<GlassSource*>(s)) {
+                    const RECT r = s->ScreenRect();
+                    const LONG v[4] = {r.left, r.top, r.right, r.bottom};
+                    for (LONG x : v) sig = (sig ^ static_cast<uint64_t>(static_cast<uint32_t>(x))) * 1099511628211ull;
+                }
+            if (sig != glassSig_) {
+                glassSig_ = sig;
+                glassDirty_ = true;
+            }
+        }
+        if (glassDirty_) UpdateGlassInterest();
+        if (g_bench.on && g_bench.phase == 4)
+            for (Surface* s : Gfx::Get().Surfaces())
+                if (s->Visible()) s->Invalidate(); // stress: every visible window redraws every frame
+
+        due.clear();
+        for (Surface* s : Gfx::Get().Surfaces())
+            if (s->NeedsFrame()) due.push_back(s);
+        Gfx& gx = Gfx::Get();
+        if (due.empty()) {
+            // Idle: sleep until something happens. No timeout, no timer, and the frame clock sleeps too.
+            if (!gx.Layered()) gx.WantFrames(false);
+            ++g_bench.wakeups;
+            MsgWaitForMultipleObjectsEx(0, nullptr, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            continue;
+        }
+        // Wait for the next refresh of the screen, but stay responsive to input. Every window that
+        // has something new draws in the same refresh, so they move together.
+        HANDLE tick = gx.Layered() ? gx.FrameTimer() : gx.FrameEvent();
+        if (!gx.Layered()) gx.WantFrames(true);
+        if (tick) {
+            const DWORD r = MsgWaitForMultipleObjectsEx(1, &tick, 50, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            if (r == WAIT_OBJECT_0 + 1) continue; // input first, then draw
+        }
+        // Animations are timed by when this frame reaches the screen, so each frame steps by exactly
+        // one refresh even if this thread woke a little late.
+        const double now = gx.Layered() ? mc::Now() : gx.FrameTime();
+        double step = now - lastFrame_;
+        if (step > 0.1 || step <= 0) step = gx.Layered() ? 1.0 / 60.0 : gx.RefreshInterval(); // first frame after idle
+        const float dt = static_cast<float>(std::min(0.05, step));
+        lastFrame_ = now;
+        gx.SetFrameNow(now);
+        perf::BeginFrame();
+        for (Surface* s : due) {
+            const double t0 = mc::Now();
+            s->Render(now, dt);
+            perf::RecordRender(ModuleName(s), (mc::Now() - t0) * 1000.0);
+        }
+        perf::EndFrame(true);
+        ++g_bench.frames;
+        if (g_bench.on) BenchFrame();
+    }
+}
+
+// ---- benchmark -------------------------------------------------------------------------------
+
+void App::RunBenchmark() {
+    if (g_bench.on) return;
+    g_bench.on = true;
+    g_bench.saved = cfg_;
+    g_bench.start = mc::Now();
+    g_bench.phase = -1;
+    for (auto& v : g_bench.phaseFrames) v.clear();
+    for (auto& v : g_bench.intervals) v.clear();
+    g_bench.memSamples.clear();
+    double cpu;
+    perf::ProcessUsage(cpu, g_bench.wsStart, g_bench.privStart);
+    g_bench.wsPeak = g_bench.wsStart;
+    g_bench.privPeak = g_bench.privStart;
+    FILETIME c, e;
+    GetProcessTimes(GetCurrentProcess(), &c, &e, &g_bench.k0, &g_bench.u0);
+    perf::StartRecording();
+    CloseTransientPanels();
+    SetTimer(hwnd_, kTimerBench, 15, nullptr);
+    BenchStep();
+}
+
+void App::BenchFrame() {
+    const double now = mc::Now();
+    const int ph = g_bench.phase;
+    if (ph < 0 || ph > 5) return;
+    const perf::Stats dummy;
+    (void)dummy;
+    // perf keeps the frame's CPU time; take the last one recorded.
+    static std::vector<double> tmp;
+    if (g_bench.lastFrameAt > 0) g_bench.intervals[ph].push_back((now - g_bench.lastFrameAt) * 1000.0);
+    g_bench.lastFrameAt = now;
+}
+
+void App::BenchStep() {
+    const double now = mc::Now();
+    const double el = now - g_bench.start;
+    const double phaseLen = g_bench.seconds / 5.0;
+    int want = std::min(5, static_cast<int>(el / phaseLen));
+    const double total = g_bench.soak ? g_bench.seconds + 0 : g_bench.seconds;
+    if (el >= total) want = 6;
+    if (g_bench.soak && el >= g_bench.seconds * 0.2 * 4 && el < g_bench.seconds) want = 4; // soak keeps stressing
+
+    // Memory samples every 2 s.
+    static double lastMem = 0;
+    if (now - lastMem > 2.0) {
+        lastMem = now;
+        double cpu, ws, pv;
+        perf::ProcessUsage(cpu, ws, pv);
+        g_bench.wsPeak = std::max(g_bench.wsPeak, ws);
+        g_bench.privPeak = std::max(g_bench.privPeak, pv);
+        g_bench.memSamples.emplace_back(el, pv > 0.05 ? pv : -ws); // Wine reports no private bytes: keep the working set (negative = working set)
+    }
+
+    if (want != g_bench.phase) {
+        // Store the frames of the phase that ended.
+        if (g_bench.phase >= 0) {
+            auto rec = perf::StopRecording();
+            g_bench.phaseFrames[g_bench.phase].insert(g_bench.phaseFrames[g_bench.phase].end(), rec.begin(), rec.end());
+            perf::StartRecording();
+            const Gfx::Timing& now = Gfx::Get().Times();
+            Gfx::Timing& pt = g_bench.phaseTimes[g_bench.phase];
+            pt.build += now.build - g_bench.timesAtStart.build;
+            pt.finish += now.finish - g_bench.timesAtStart.finish;
+            pt.present += now.present - g_bench.timesAtStart.present;
+            pt.draws += now.draws - g_bench.timesAtStart.draws;
+        }
+        g_bench.timesAtStart = Gfx::Get().Times();
+        // Leave the old phase.
+        CloseTransientPanels();
+        if (settings_ && settings_->IsOpen()) settings_->Close();
+        if (g_bench.phase == 4) {
+            cfg_.dockBg = g_bench.saved.dockBg;
+            cfg_.dockAnim = g_bench.saved.dockAnim;
+            if (dock_) dock_->ConfigureBackground();
+        }
+        if (dock_) PostMessageW(dock_->Hwnd(), WM_MOUSELEAVE, 0, 0);
+        g_bench.phase = want;
+        g_bench.phaseStart = now;
+        g_bench.lastToggle = 0;
+        g_bench.lastFrameAt = 0;
+        if (want == 4) {
+            cfg_.dockBg = 2;
+            cfg_.dockAnim = 0;
+            if (dock_) dock_->ConfigureBackground();
+        }
+        if (want >= 6) {
+            BenchFinish();
+            return;
+        }
+    }
+    const double pt = now - g_bench.phaseStart;
+    switch (g_bench.phase) {
+    case 0:
+        if (dock_) {
+            // The pointer sweeps back and forth over the dock, like a person browsing it.
+            const float k = 0.5f + 0.5f * static_cast<float>(std::sin(pt * 2.2));
+            const int x = static_cast<int>(dock_->W() * (0.08f + 0.84f * k));
+            const int y = dock_->H() - static_cast<int>(20 * monScale_);
+            PostMessageW(dock_->Hwnd(), WM_MOUSEMOVE, 0, MAKELPARAM(x, y));
+        }
+        break;
+    case 1:
+        if (now - g_bench.lastToggle > 0.7) {
+            g_bench.lastToggle = now;
+            static int n = 0;
+            if (++n % 2) ToggleControlCenter();
+            else ToggleCalendar();
+        }
+        break;
+    case 2:
+        if (launcher_) {
+            if (!launcher_->IsOpen()) {
+                launcher_->Open(true);
+                g_bench.lastToggle = now;
+            } else if (now - g_bench.lastToggle > 0.6) {
+                g_bench.lastToggle = now;
+                static int dir = 0;
+                PostMessageW(launcher_->Hwnd(), WM_KEYDOWN, (dir++ / 2) % 2 ? VK_LEFT : VK_RIGHT, 0);
+            }
+        }
+        break;
+    case 3:
+        if (!settings_ || !settings_->IsOpen()) {
+            OpenSettings(SettingsWindow::kModules);
+            g_bench.lastToggle = now;
+        } else if (now - g_bench.lastToggle > 0.45) {
+            g_bench.lastToggle = now;
+            PostMessageW(settings_->Hwnd(), WM_KEYDOWN, VK_DOWN, 0); // next page, with its slide-in
+        }
+        break;
+    case 4:
+    case 5:
+        if (dock_) {
+            const float k = 0.5f + 0.5f * static_cast<float>(std::sin(pt * 3.0));
+            PostMessageW(dock_->Hwnd(), WM_MOUSEMOVE, 0,
+                         MAKELPARAM(static_cast<int>(dock_->W() * (0.1f + 0.8f * k)), dock_->H() - static_cast<int>(20 * monScale_)));
+        }
+        if (now - g_bench.lastToggle > 1.2) {
+            g_bench.lastToggle = now;
+            ToggleControlCenter();
+        }
+        break;
+    }
+}
+
+void App::BenchFinish() {
+    KillTimer(hwnd_, kTimerBench);
+    auto rec = perf::StopRecording();
+    (void)rec;
+    g_bench.on = false;
+    CloseTransientPanels();
+    if (settings_ && settings_->IsOpen()) settings_->Close();
+    const Config keep = g_bench.saved;
+    cfg_ = keep;
+    if (dock_) dock_->ConfigureBackground();
+
+    FILETIME c, e, k, u;
+    GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u);
+    const double cpuSec = static_cast<double>((Ft(k) - Ft(g_bench.k0)) + (Ft(u) - Ft(g_bench.u0))) / 1e7;
+    const double wall = mc::Now() - g_bench.start;
+    double cpuNow, wsEnd, privEnd;
+    perf::ProcessUsage(cpuNow, wsEnd, privEnd);
+
+    std::wstring path = g_bench.reportPath;
+    if (path.empty()) {
+        SYSTEMTIME st;
+        GetLocalTime(&st);
+        wchar_t name[96];
+        swprintf(name, 96, L"\\benchmark-%04d%02d%02d-%02d%02d%02d.txt", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+        path = mc::DataDir() + name;
+    }
+    FILE* f = _wfopen(path.c_str(), L"w, ccs=UTF-8");
+    if (f) {
+        fwprintf(f, L"MacClone %ls benchmark\n", MACCLONE_VERSION);
+        fwprintf(f, L"Duration %.1f s, monitor scale %.2f, glass mode %d\n\n", wall, monScale_, glass::Glass::Get().Mode());
+        fwprintf(f, L"Frame CPU time = time MacClone spends drawing all windows for one frame (budget at 60 Hz: 16.7 ms).\n");
+        fwprintf(f, L"Frame interval = time between frames while animating (60 Hz = 16.7 ms).\n\n");
+        int totalFrames = 0, over8 = 0, over16 = 0;
+        double worst = 0;
+        for (int p = 0; p < 5; ++p) {
+            const auto& v = g_bench.phaseFrames[p];
+            const auto& iv = g_bench.intervals[p];
+            int o8 = 0, o16 = 0;
+            for (double x : v) {
+                if (x > 8) ++o8;
+                if (x > 16.7) ++o16;
+            }
+            int late = 0;
+            for (double x : iv)
+                if (x > 25) ++late;
+            double sum = 0;
+            for (double x : v) sum += x;
+            const double mx = v.empty() ? 0 : *std::max_element(v.begin(), v.end());
+            fwprintf(f, L"[%d] %ls\n", p + 1, kPhaseNames[p]);
+            fwprintf(f, L"    frames %zu | CPU per frame avg %.2f ms, p50 %.2f, p95 %.2f, p99 %.2f, max %.2f ms | >8 ms: %d, >16.7 ms: %d\n",
+                     v.size(), v.empty() ? 0 : sum / v.size(), Percentile(v, 0.5), Percentile(v, 0.95), Percentile(v, 0.99), mx, o8, o16);
+            {
+                const Gfx::Timing& pt = g_bench.phaseTimes[p];
+                const double n = static_cast<double>(std::max<size_t>(1, v.size()));
+                fwprintf(f, L"    split per frame: build %.2f ms (MacClone's drawing code) | finish %.2f ms (Direct2D EndDraw) | present %.2f ms (%ls)\n",
+                         pt.build / n, pt.finish / n, pt.present / n,
+                         Gfx::Get().Layered() ? L"layered fallback: GPU-to-CPU copy + UpdateLayeredWindow" : L"swap chain Present");
+            }
+            fwprintf(f, L"    interval p50 %.2f ms, p95 %.2f, p99 %.2f, max %.2f | gaps >25 ms (would be a visible hitch): %d\n\n",
+                     Percentile(iv, 0.5), Percentile(iv, 0.95), Percentile(iv, 0.99), iv.empty() ? 0 : *std::max_element(iv.begin(), iv.end()),
+                     late);
+            totalFrames += static_cast<int>(v.size());
+            over8 += o8;
+            over16 += o16;
+            worst = std::max(worst, mx);
+        }
+        fwprintf(f, L"All phases: %d frames, worst frame CPU %.2f ms, frames over 8 ms: %d, over 16.7 ms: %d\n", totalFrames, worst, over8, over16);
+        fwprintf(f, L"Process CPU during the run: %.2f s of %.1f s (%.1f%% of one core)\n", cpuSec, wall, 100.0 * cpuSec / wall);
+        fwprintf(f, L"Memory: start %.1f MB working set / %.1f MB private; end %.1f / %.1f; peak %.1f / %.1f\n", g_bench.wsStart,
+                 g_bench.privStart, wsEnd, privEnd, g_bench.wsPeak, g_bench.privPeak);
+        fwprintf(f, L"Private memory samples (s: MB):");
+        for (const auto& s : g_bench.memSamples) fwprintf(f, L" %.0f:%.1f%ls", s.first, std::fabs(s.second), s.second < 0 ? L"ws" : L"");
+        fwprintf(f, L"\n");
+        fclose(f);
+    }
+    mc::Log(L"Benchmark written to %ls", path.c_str());
+    if (g_bench.headless) {
+        Quit(0);
+    } else {
+        Notify(mc::T(L"Uji performa selesai", L"Benchmark finished"), mc::T(L"Hasilnya dibuka di Notepad.", L"The result opens in Notepad."));
+        apps::OpenAsync(path);
+    }
+}
+
+void App::IdleTestStep() {
+    KillTimer(hwnd_, kTimerIdleTest);
+    FILETIME c, e;
+    if (!g_bench.idle) {
+        // Start: close everything and measure how much MacClone does while nobody touches it.
+        g_bench.idle = true;
+        CloseTransientPanels();
+        g_bench.idleStart = mc::Now();
+        g_bench.wakeups = g_bench.messages = g_bench.timers = g_bench.frames = 0;
+        GetProcessTimes(GetCurrentProcess(), &c, &e, &g_bench.k0, &g_bench.u0);
+        SetTimer(hwnd_, kTimerIdleTest, static_cast<UINT>(g_bench.idleSeconds * 1000), nullptr);
+        return;
+    }
+    FILETIME k, u;
+    GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u);
+    const double wall = mc::Now() - g_bench.idleStart;
+    const double cpuSec = static_cast<double>((Ft(k) - Ft(g_bench.k0)) + (Ft(u) - Ft(g_bench.u0))) / 1e7;
+    double cpu, ws, pv;
+    perf::ProcessUsage(cpu, ws, pv);
+    std::wstring path = g_bench.reportPath.empty() ? mc::DataDir() + L"\\idle-test.txt" : g_bench.reportPath;
+    if (FILE* f = _wfopen(path.c_str(), L"w, ccs=UTF-8")) {
+        fwprintf(f, L"MacClone %ls idle test\n", MACCLONE_VERSION);
+        fwprintf(f, L"Measured %.1f s with nothing happening on screen.\n", wall);
+        fwprintf(f, L"Process CPU time: %.4f s (%.3f%% of one core)\n", cpuSec, 100.0 * cpuSec / wall);
+        // The one expected wake-up: this test's own end timer.
+        fwprintf(f, L"Main loop wake-ups: %llu (%.3f per second), messages: %llu, timer messages: %llu, frames drawn: %llu\n",
+                 static_cast<unsigned long long>(g_bench.wakeups), g_bench.wakeups / wall, static_cast<unsigned long long>(g_bench.messages),
+                 static_cast<unsigned long long>(g_bench.timers), static_cast<unsigned long long>(g_bench.frames));
+        fwprintf(f, L"Memory: %.1f MB working set, %.1f MB private\n", ws, pv);
+        fclose(f);
+    }
+    Quit(0);
+}
+
+// ---- snapshot ------------------------------------------------------------------------------------
+
+void App::SnapshotStep() {
+    // Save what the previous stage shows.
+    if (g_snap.stage >= 0) {
+        if (!g_snap.list) g_snap.list = _wfopen((g_snap.dir + L"\\snapshots.txt").c_str(), L"w");
+        for (Surface* s : Gfx::Get().Surfaces()) {
+            if (!s->Visible()) continue;
+            const std::wstring name = std::wstring(kSnapStages[g_snap.stage]) + L"_" + ModuleName(s) + L".png";
+            if (s->SaveFramePng(g_snap.dir + L"\\" + name) && g_snap.list) {
+                RECT r = s->ScreenRect();
+                fwprintf(g_snap.list, L"%ls %ls %d %d %d %d %ls\n", kSnapStages[g_snap.stage], ModuleName(s), r.left, r.top,
+                         r.right - r.left, r.bottom - r.top, name.c_str());
+            }
+        }
+        if (g_snap.list) fflush(g_snap.list);
+    }
+    // Clear the stage.
+    CloseTransientPanels();
+    if (settings_ && settings_->IsOpen()) settings_->Show(false);
+    if (intro_ && intro_->Visible()) intro_->Show(false);
+    for (auto& a : alerts_)
+        if (a->Visible()) a->Show(false);
+    if (banner_ && banner_->Visible()) banner_->Show(false);
+
+    ++g_snap.stage;
+    if (g_snap.stage >= static_cast<int>(std::size(kSnapStages))) {
+        KillTimer(hwnd_, kTimerSnapshot);
+        if (g_snap.list) fclose(g_snap.list);
+        g_snap.list = nullptr;
+        Quit(0);
+        return;
+    }
+    const std::wstring st = kSnapStages[g_snap.stage];
+    auto click = [](Surface* s, float dipX, float dipY) {
+        const LPARAM at = MAKELPARAM(static_cast<int>(dipX * s->Scale()), static_cast<int>(dipY * s->Scale()));
+        PostMessageW(s->Hwnd(), WM_MOUSEMOVE, 0, at);
+        PostMessageW(s->Hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, at);
+        PostMessageW(s->Hwnd(), WM_LBUTTONUP, 0, at);
+    };
+    if (st == L"light-desktop") {
+        cfg_.theme = 1;
+        ApplyConfig();
+    }
+    if (st == L"controlcenter" || st == L"light-controlcenter") ToggleControlCenter();
+    if (st == L"calendar") {
+        notices_.clear();
+        Notify(L"Design review", L"Starts in 10 minutes in room 3.");
+        Notify(L"Download finished", L"final-report.pdf was saved.");
+        if (banner_) banner_->Show(false);
+        ToggleCalendar();
+    }
+    if (st == L"logomenu" && bar_) click(bar_.get(), 20, MenuBarHeight() / bar_->Scale() / 2);
+    if (st == L"launcher-search" && launcher_) {
+        launcher_->Open(false);
+        for (wchar_t c : std::wstring(L"no")) PostMessageW(launcher_->Hwnd(), WM_CHAR, c, 0);
+    }
+    if (st == L"launcher-grid" && launcher_) launcher_->Open(true);
+    if (st == L"settings-modules" || st == L"light-settings") OpenSettings(SettingsWindow::kModules);
+    if (st == L"settings-look") OpenSettings(SettingsWindow::kLook);
+    if (st == L"settings-dock") OpenSettings(SettingsWindow::kDockPage);
+    if (st == L"settings-notify") OpenSettings(SettingsWindow::kNotifyPage);
+    if (st == L"settings-winanim") OpenSettings(SettingsWindow::kWinAnimPage);
+    if (st == L"settings-system") OpenSettings(SettingsWindow::kSystemPage);
+    if (st == L"settings-about") OpenSettings(SettingsWindow::kAbout);
+    if (st == L"banner" && banner_) {
+        // As a notification from another app arrives (the app's own icon shows on Windows).
+        banner_->Push(L"Rina", L"Nanti sore jadi ketemu jam 4?", L"Discord", L"com.squirrel.Discord.Discord");
+    }
+    if (st == L"alert")
+        ShowAlert(mc::T(L"Nyalakan animasi jendela?", L"Turn on window animations?"),
+                  mc::T(L"Animasi ini mengubah cara jendela app lain muncul. Beberapa game dengan anti-cheat atau antivirus bisa "
+                        L"menganggapnya mencurigakan. MacClone mematikannya otomatis saat game berjalan.",
+                        L"These animations change how other apps' windows appear. Some games with anti-cheat, or antivirus "
+                        L"apps, may treat this as suspicious. MacClone turns it off by itself while a game runs."),
+                  {mc::T(L"Nyalakan", L"Turn On"), mc::T(L"Batal", L"Cancel")}, nullptr, true);
+    if (st == L"intro-hello") ShowIntro();
+    if (st == L"intro-tips") {
+        ShowIntro();
+        if (intro_) intro_->NextStep();
+    }
+    if (st == L"perf") {
+        cfg_.modPerfOverlay = true;
+        ApplyModules();
+    }
+    if (st == L"light-desktop") {
+        cfg_.modPerfOverlay = false;
+        ApplyModules();
+    }
+    SetTimer(hwnd_, kTimerSnapshot, 1600, nullptr);
+}

@@ -1,0 +1,688 @@
+#include "panels.h"
+
+#include "menubar.h"
+
+using namespace ui;
+
+// ---------------------------------------------------------------------------------------------
+// Panel
+
+bool Panel::CreatePanel(const wchar_t* cls, const wchar_t* title) {
+    if (!CreateWindowFor(cls, WS_EX_TOOLWINDOW | WS_EX_TOPMOST, WS_POPUP, nullptr, title)) return false;
+    SetCloseOnDeactivate(true);
+    return true;
+}
+
+D2D1_RECT_F Panel::PanelRect() const {
+    return D2D1::RectF(kMargin, kMargin, Dw() - kMargin, Dh() - kMargin);
+}
+
+void Panel::Resize() {
+    scale_ = App::Get().MonitorScale();
+    const float wd = PanelW() + 2 * kMargin, hd = PanelH() + 2 * kMargin;
+    const int w = static_cast<int>(std::round(wd * scale_)), h = static_cast<int>(std::round(hd * scale_));
+    const int m = static_cast<int>(std::round(kMargin * scale_));
+    const RECT mon = App::Get().MonitorRect();
+    int x = anchor_.x - w + m;
+    x = std::min(x, static_cast<int>(mon.right) - w + m - static_cast<int>(8 * scale_));
+    x = std::max(x, static_cast<int>(mon.left) - m);
+    const int y = anchor_.y + static_cast<int>(6 * scale_) - m;
+    SetBounds(x, y, w, h);
+    UpdateScale();
+    RECT hit = {m, m, w - m, h - m};
+    SetHitRects({hit});
+    Repaint();
+}
+
+void Panel::OpenAt(POINT anchor) {
+    anchor_ = anchor;
+    OnOpen();
+    Resize();
+    Show(true, true);
+    AnimateOpen(0.97f, static_cast<float>(W() - kMargin * scale_), kMargin * scale_, 0.18f, -6.0f);
+}
+
+void Panel::Close() {
+    if (Visible() && !Closing()) AnimateClose(0.98f, 0.12f, -4.0f);
+}
+
+bool Panel::OnKey(WPARAM vk) {
+    if (vk == VK_ESCAPE) {
+        Close();
+        return true;
+    }
+    return false;
+}
+
+void Panel::DrawPanelGlass(ID2D1DeviceContext* dc) { DrawGlass(dc, cache_, PanelRect(), 16.0f, true, 0.10f); }
+
+// ---------------------------------------------------------------------------------------------
+// Control Center
+
+namespace {
+enum : int {
+    kCcWifi = 1,
+    kCcWifiMore = 2,
+    kCcBt = 3,
+    kCcBtMore = 4,
+    kCcNet = 5,
+    kCcDnd = 6,
+    kCcDark = 7,
+    kCcBright = 8,
+    kCcVolume = 9,
+    kCcMute = 10,
+    kCcPrev = 11,
+    kCcPlay = 12,
+    kCcNext = 13,
+    kCcSettings = 14,
+    kCcBack = 15,
+    kCcWifiToggle = 16,
+    kCcWifiSettings = 17,
+    kCcDisplayMore = 18,
+    kCcSoundMore = 19,
+    kCcNet0 = 100,
+};
+
+void VolumeGlyph(ID2D1DeviceContext* dc, const D2D1_RECT_F& r, D2D1_COLOR_F c) { GVolume(dc, r, c, 1.0f, false); }
+void WifiGlyph(ID2D1DeviceContext* dc, const D2D1_RECT_F& r, D2D1_COLOR_F c) { GWifi(dc, r, c, 3); }
+} // namespace
+
+bool ControlCenter::Create() { return CreatePanel(L"MacClone.ControlCenter", L"MacClone Control Center"); }
+
+void ControlCenter::OnOpen() {
+    wifiPage_ = false;
+    st_ = sys::Get();
+    vol_ = st_.volume;
+    bright_ = sys::Brightness();
+    dnd_ = sys::DoNotDisturb();
+    dark_ = sys::AppsDark();
+}
+
+void ControlCenter::OnStatus() {
+    if (!IsOpen()) return;
+    st_ = sys::Get();
+    if (!dragVol_) vol_ = st_.volume;
+    if (!dragBright_) bright_ = sys::Brightness();
+    Repaint();
+}
+
+void ControlCenter::OnNetworks() {
+    scanning_ = false;
+    nets_ = sys::Networks();
+    if (IsOpen() && wifiPage_) Resize();
+}
+
+float ControlCenter::PanelH() {
+    if (wifiPage_) {
+        const size_t n = std::min<size_t>(nets_.size(), 9);
+        return 12 + 34 + 8 + (n ? n * 32.0f : 40.0f) + 8 + 36 + 8;
+    }
+    return 12 + 136 + 10 + 64 + 10 + 64 + 10 + 56 + 10 + 30 + 6;
+}
+
+void ControlCenter::Tile(ID2D1DeviceContext* dc, const D2D1_RECT_F& r) {
+    const auto& th = Th();
+    FillRR(dc, r, 14, th.dark ? Rgba(255, 255, 255, 0.09f) : Rgba(255, 255, 255, 0.45f));
+    StrokeRR(dc, r, 14, th.dark ? Rgba(255, 255, 255, 0.08f) : Rgba(0, 0, 0, 0.05f));
+}
+
+void ControlCenter::Circle(ID2D1DeviceContext* dc, int id, float cx, float cy, float d, bool on,
+                           void (*glyph)(ID2D1DeviceContext*, const D2D1_RECT_F&, D2D1_COLOR_F), bool enabled) {
+    const auto& th = Th();
+    const D2D1_RECT_F r = D2D1::RectF(cx - d / 2, cy - d / 2, cx + d / 2, cy + d / 2);
+    if (enabled) HitArea(id, r);
+    const float t = mc::Clamp(Spring(id + 90000, on ? 1.0f : 0.0f, 22.0f), 0, 1);
+    D2D1_COLOR_F off = th.dark ? Rgba(255, 255, 255, 0.16f) : Rgba(0, 0, 0, 0.09f);
+    D2D1_COLOR_F c = off;
+    c.r = mc::Lerp(off.r, th.accent.r, t);
+    c.g = mc::Lerp(off.g, th.accent.g, t);
+    c.b = mc::Lerp(off.b, th.accent.b, t);
+    c.a = mc::Lerp(off.a, 1.0f, t);
+    if (!enabled) c = Alpha(off, 0.5f);
+    FillCircle(dc, cx, cy, d / 2 - (Pressed(id) ? 1.0f : 0.0f), c);
+    const float g = d * 0.52f;
+    D2D1_COLOR_F gc = t > 0.5f ? th.onAccent : th.text;
+    if (!enabled) gc = th.text3;
+    glyph(dc, D2D1::RectF(cx - g / 2, cy - g / 2, cx + g / 2, cy + g / 2), gc);
+}
+
+void ControlCenter::DrawUI(ID2D1DeviceContext* dc) {
+    DrawPanelGlass(dc);
+    const D2D1_RECT_F p = Inset(PanelRect(), 12, 12);
+    if (wifiPage_) DrawWifiPage(dc, p);
+    else DrawMain(dc, p);
+}
+
+void ControlCenter::DrawMain(ID2D1DeviceContext* dc, const D2D1_RECT_F& p) {
+    const auto& th = Th();
+    const float W = p.right - p.left;
+    const float half = (W - 10) / 2;
+    float y = p.top;
+
+    // Connectivity block: Wi-Fi, Bluetooth, network.
+    {
+        const D2D1_RECT_F blk = D2D1::RectF(p.left, y, p.left + half, y + 136);
+        Tile(dc, blk);
+        const float rowH = 136.0f / 3;
+        struct Line {
+            int circle, more;
+            const wchar_t* name;
+            std::wstring sub;
+            bool on, enabled;
+            void (*glyph)(ID2D1DeviceContext*, const D2D1_RECT_F&, D2D1_COLOR_F);
+        };
+        std::wstring wifiSub = !st_.wifiAdapter ? mc::T(L"Tidak ada", L"Not available")
+                               : !st_.wifiOn    ? mc::T(L"Mati", L"Off")
+                               : st_.wifiConnected ? st_.ssid
+                                                   : mc::T(L"Tidak terhubung", L"Not connected");
+        std::wstring btSub = st_.bluetooth < 0 ? mc::T(L"Tidak ada", L"Not available")
+                             : st_.bluetooth > 0 ? mc::T(L"Nyala", L"On")
+                                                 : mc::T(L"Mati", L"Off");
+        std::wstring netSub = st_.ethernet ? mc::T(L"Kabel terhubung", L"Cable connected") : mc::T(L"Pengaturan", L"Settings");
+        Line lines[3] = {
+            {kCcWifi, kCcWifiMore, L"Wi-Fi", wifiSub, st_.wifiOn, st_.wifiAdapter, WifiGlyph},
+            {kCcBt, kCcBtMore, L"Bluetooth", btSub, st_.bluetooth > 0, true, GBluetooth},
+            {kCcNet, kCcNet, mc::T(L"Jaringan", L"Network"), netSub, st_.ethernet, true, GGlobe},
+        };
+        for (int i = 0; i < 3; ++i) {
+            const Line& l = lines[i];
+            const float cy = y + rowH * i + rowH / 2;
+            const D2D1_RECT_F row = D2D1::RectF(blk.left + 44, y + rowH * i + 4, blk.right - 4, y + rowH * (i + 1) - 4);
+            if (l.more != l.circle || true) {
+                HitArea(l.more, row);
+                if (Hover(l.more)) FillRR(dc, row, 8, th.hover);
+            }
+            Circle(dc, l.circle, blk.left + 24, cy, 30, l.on, l.glyph, l.enabled);
+            Text(dc, l.name, D2D1::RectF(row.left + 4, cy - 15, row.right - 4, cy + 1), 12.5f, th.text, ui::kLeft,
+                 DWRITE_FONT_WEIGHT_SEMI_BOLD);
+            Text(dc, l.sub, D2D1::RectF(row.left + 4, cy, row.right - 4, cy + 15), 11.0f, th.text2);
+        }
+    }
+    // Right column: Do Not Disturb, dark mode.
+    {
+        const float x0 = p.left + half + 10;
+        const D2D1_RECT_F a = D2D1::RectF(x0, y, p.right, y + 63);
+        const D2D1_RECT_F b = D2D1::RectF(x0, y + 73, p.right, y + 136);
+        Tile(dc, a);
+        Tile(dc, b);
+        HitArea(kCcDnd, a);
+        HitArea(kCcDark, b);
+        Circle(dc, kCcDnd, a.left + 24, (a.top + a.bottom) / 2, 30, dnd_, GMoon);
+        Text(dc, mc::T(L"Jangan Ganggu", L"Do Not Disturb"), D2D1::RectF(a.left + 46, a.top + 14, a.right - 6, a.top + 31), 12.5f,
+             th.text, ui::kLeft, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        Text(dc, dnd_ ? mc::T(L"Nyala", L"On") : mc::T(L"Mati", L"Off"), D2D1::RectF(a.left + 46, a.top + 31, a.right - 6, a.top + 47),
+             11.0f, th.text2);
+        Circle(dc, kCcDark, b.left + 24, (b.top + b.bottom) / 2, 30, dark_, dark_ ? GMoon : GSun);
+        Text(dc, mc::T(L"Mode Gelap", L"Dark Mode"), D2D1::RectF(b.left + 46, b.top + 14, b.right - 6, b.top + 31), 12.5f, th.text,
+             ui::kLeft, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        Text(dc, dark_ ? mc::T(L"Nyala", L"On") : mc::T(L"Mati", L"Off"), D2D1::RectF(b.left + 46, b.top + 31, b.right - 6, b.top + 47),
+             11.0f, th.text2);
+    }
+    y += 136 + 10;
+
+    // Display.
+    {
+        const D2D1_RECT_F t = D2D1::RectF(p.left, y, p.right, y + 64);
+        Tile(dc, t);
+        Text(dc, mc::T(L"Layar", L"Display"), D2D1::RectF(t.left + 14, t.top + 8, t.right - 14, t.top + 26), 12.5f, th.text,
+             ui::kLeft, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        const D2D1_RECT_F more = D2D1::RectF(t.right - 34, t.top + 6, t.right - 8, t.top + 28);
+        HitArea(kCcDisplayMore, more);
+        GChevron(dc, Inset(more, 7, 5), Hover(kCcDisplayMore) ? th.text : th.text2, 0);
+        const D2D1_RECT_F s = D2D1::RectF(t.left + 12, t.top + 32, t.right - 12, t.top + 56);
+        if (bright_ >= 0) {
+            Slider(dc, kCcBright, s, bright_, GSun, true);
+        } else {
+            FillRR(dc, s, 12, th.dark ? Rgba(255, 255, 255, 0.07f) : Rgba(0, 0, 0, 0.05f));
+            Text(dc, sys::BrightnessSupported() ? mc::T(L"Membaca kecerahan…", L"Reading brightness…")
+                                                : mc::T(L"Layar ini tidak bisa diatur dari sini", L"This screen can't be adjusted here"),
+                 s, 11.5f, th.text3, ui::kCenter);
+        }
+    }
+    y += 64 + 10;
+
+    // Sound.
+    {
+        const D2D1_RECT_F t = D2D1::RectF(p.left, y, p.right, y + 64);
+        Tile(dc, t);
+        Text(dc, mc::T(L"Suara", L"Sound"), D2D1::RectF(t.left + 14, t.top + 8, t.right - 14, t.top + 26), 12.5f, th.text,
+             ui::kLeft, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        const D2D1_RECT_F more = D2D1::RectF(t.right - 34, t.top + 6, t.right - 8, t.top + 28);
+        HitArea(kCcSoundMore, more);
+        GChevron(dc, Inset(more, 7, 5), Hover(kCcSoundMore) ? th.text : th.text2, 0);
+        const D2D1_RECT_F s = D2D1::RectF(t.left + 12, t.top + 32, t.right - 12, t.top + 56);
+        if (st_.hasAudio) {
+            Slider(dc, kCcVolume, s, st_.muted ? 0.0f : vol_, VolumeGlyph, true);
+            // The speaker at the left end mutes.
+            const D2D1_RECT_F mute = D2D1::RectF(s.left, s.top, s.left + 26, s.bottom);
+            HitArea(kCcMute, mute);
+        } else {
+            FillRR(dc, s, 12, th.dark ? Rgba(255, 255, 255, 0.07f) : Rgba(0, 0, 0, 0.05f));
+            Text(dc, mc::T(L"Tidak ada perangkat suara", L"No sound device"), s, 11.5f, th.text3, ui::kCenter);
+        }
+    }
+    y += 64 + 10;
+
+    // Media keys. Windows doesn't tell other apps what's playing without extra libraries, so
+    // this tile only sends the media keys.
+    {
+        const D2D1_RECT_F t = D2D1::RectF(p.left, y, p.right, y + 56);
+        Tile(dc, t);
+        Text(dc, mc::T(L"Media", L"Media"), D2D1::RectF(t.left + 14, t.top, t.left + 120, t.bottom), 12.5f, th.text, ui::kLeft,
+             DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        const float cx = t.right - 100, cy = (t.top + t.bottom) / 2;
+        const int ids[3] = {kCcPrev, kCcPlay, kCcNext};
+        for (int i = 0; i < 3; ++i) {
+            const D2D1_RECT_F b = D2D1::RectF(cx + i * 32 - 14, cy - 14, cx + i * 32 + 14, cy + 14);
+            HitArea(ids[i], b);
+            if (Hover(ids[i])) FillCircle(dc, (b.left + b.right) / 2, cy, 14, th.hover);
+            const D2D1_RECT_F g = Inset(b, 7, 7);
+            if (i == 0) GNext(dc, g, th.text, true);
+            else if (i == 1) {
+                GPlay(dc, D2D1::RectF(g.left - 1, g.top, g.left + 7, g.bottom), th.text);
+                GPause(dc, D2D1::RectF(g.left + 6, g.top, g.right + 1, g.bottom), th.text);
+            } else GNext(dc, g, th.text, false);
+        }
+    }
+    y += 56 + 10;
+
+    // Footer.
+    {
+        const D2D1_RECT_F r = D2D1::RectF(p.left, y, p.right, y + 30);
+        Row(dc, kCcSettings, r, 8);
+        Text(dc, mc::T(L"Pengaturan MacClone…", L"MacClone Settings…"), Inset(r, 10, 0), 12.5f, th.text);
+    }
+}
+
+void ControlCenter::DrawWifiPage(ID2D1DeviceContext* dc, const D2D1_RECT_F& p) {
+    const auto& th = Th();
+    float y = p.top;
+    {
+        const D2D1_RECT_F back = D2D1::RectF(p.left, y, p.left + 30, y + 30);
+        HitArea(kCcBack, back);
+        if (Hover(kCcBack)) FillCircle(dc, back.left + 15, back.top + 15, 14, th.hover);
+        GChevron(dc, Inset(back, 9, 8), th.text, 2);
+        Text(dc, L"Wi-Fi", D2D1::RectF(p.left + 36, y, p.right - 60, y + 30), 15.0f, th.text, ui::kLeft, DWRITE_FONT_WEIGHT_BOLD);
+        Toggle(dc, kCcWifiToggle, D2D1::RectF(p.right - 42, y + 6, p.right, y + 24), st_.wifiOn);
+    }
+    y += 34 + 8;
+    dc->FillRectangle(D2D1::RectF(p.left, y - 5, p.right, y - 4.5f), Gfx::Get().Brush(th.separator));
+    if (!st_.wifiOn) {
+        Text(dc, mc::T(L"Wi-Fi mati", L"Wi-Fi is off"), D2D1::RectF(p.left, y, p.right, y + 40), 12.5f, th.text2, ui::kCenter);
+        y += 40;
+    } else if (nets_.empty()) {
+        Text(dc, scanning_ ? mc::T(L"Mencari jaringan…", L"Looking for networks…") : mc::T(L"Tidak ada jaringan", L"No networks"),
+             D2D1::RectF(p.left, y, p.right, y + 40), 12.5f, th.text2, ui::kCenter);
+        y += 40;
+    } else {
+        const size_t n = std::min<size_t>(nets_.size(), 9);
+        for (size_t i = 0; i < n; ++i) {
+            const auto& net = nets_[i];
+            const D2D1_RECT_F r = D2D1::RectF(p.left, y, p.right, y + 30);
+            Row(dc, kCcNet0 + static_cast<int>(i), r, 8);
+            const D2D1_RECT_F dot = D2D1::RectF(r.left + 6, r.top + 4, r.left + 28, r.top + 26);
+            FillCircle(dc, (dot.left + dot.right) / 2, (dot.top + dot.bottom) / 2, 11,
+                       net.connected ? th.accent : (th.dark ? Rgba(255, 255, 255, 0.14f) : Rgba(0, 0, 0, 0.08f)));
+            GWifi(dc, Inset(dot, 5, 5), net.connected ? th.onAccent : th.text, std::max(1, net.bars));
+            Text(dc, net.ssid, D2D1::RectF(r.left + 36, r.top, r.right - 30, r.bottom), 13.0f, th.text, ui::kLeft,
+                 net.connected ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL);
+            if (net.secured) {
+                // A small padlock.
+                const float lx = r.right - 20, ly = r.top + 9;
+                StrokeRR(dc, D2D1::RectF(lx + 2, ly, lx + 8, ly + 7), 3, th.text3, 1.3f);
+                FillRR(dc, D2D1::RectF(lx, ly + 5, lx + 10, ly + 13), 2, th.text3);
+            }
+            y += 32;
+        }
+    }
+    y += 8;
+    const D2D1_RECT_F r = D2D1::RectF(p.left, y, p.right, y + 30);
+    Row(dc, kCcWifiSettings, r, 8);
+    Text(dc, mc::T(L"Pengaturan Wi-Fi…", L"Wi-Fi Settings…"), Inset(r, 10, 0), 12.5f, th.text);
+}
+
+void ControlCenter::OnClick(int id) {
+    switch (id) {
+    case kCcWifi:
+    case kCcWifiToggle:
+        if (!sys::SetWifiOn(!st_.wifiOn)) {
+            Close();
+            sys::OpenSettingsPage(L"ms-settings:network-wifi");
+            return;
+        }
+        st_.wifiOn = !st_.wifiOn;
+        if (st_.wifiOn) {
+            scanning_ = true;
+            sys::ScanWifi();
+        } else nets_.clear();
+        sys::Refresh();
+        if (wifiPage_) Resize();
+        return;
+    case kCcWifiMore:
+        if (!st_.wifiAdapter) {
+            Close();
+            sys::OpenSettingsPage(L"ms-settings:network");
+            return;
+        }
+        wifiPage_ = true;
+        nets_ = sys::Networks();
+        scanning_ = true;
+        sys::ScanWifi();
+        Resize();
+        return;
+    case kCcBack:
+        wifiPage_ = false;
+        Resize();
+        return;
+    case kCcWifiSettings:
+        Close();
+        sys::OpenSettingsPage(L"ms-settings:network-wifi");
+        return;
+    case kCcBt:
+    case kCcBtMore:
+        // Windows has no public switch for the Bluetooth radio that works without extra
+        // runtime pieces, so this opens its settings page.
+        Close();
+        sys::OpenSettingsPage(L"ms-settings:bluetooth");
+        return;
+    case kCcNet:
+        Close();
+        sys::OpenSettingsPage(L"ms-settings:network");
+        return;
+    case kCcDnd:
+        dnd_ = !dnd_;
+        sys::SetDoNotDisturb(dnd_);
+        return;
+    case kCcDark:
+        dark_ = !dark_;
+        sys::SetDarkMode(dark_);
+        return;
+    case kCcMute:
+        sys::SetMuted(!st_.muted);
+        st_.muted = !st_.muted;
+        return;
+    case kCcPrev:
+        sys::Media(sys::MediaKey::Prev);
+        return;
+    case kCcPlay:
+        sys::Media(sys::MediaKey::PlayPause);
+        return;
+    case kCcNext:
+        sys::Media(sys::MediaKey::Next);
+        return;
+    case kCcDisplayMore:
+        Close();
+        sys::OpenSettingsPage(L"ms-settings:display");
+        return;
+    case kCcSoundMore:
+        Close();
+        sys::OpenSettingsPage(L"ms-settings:sound");
+        return;
+    case kCcSettings:
+        Close();
+        App::Get().OpenSettings();
+        return;
+    default:
+        if (id >= kCcNet0 && id < kCcNet0 + static_cast<int>(nets_.size())) {
+            const sys::Network n = nets_[id - kCcNet0];
+            if (n.connected) return;
+            if (!sys::Connect(n)) {
+                Close();
+                sys::OpenSettingsPage(L"ms-settings:network-wifi");
+            }
+        }
+    }
+}
+
+void ControlCenter::OnSlide(int id, float t, bool done) {
+    if (id == kCcBright) {
+        if (t < 0) {
+            dragBright_ = false;
+            return;
+        }
+        dragBright_ = !done;
+        bright_ = std::max(0.02f, t);
+        sys::SetBrightness(bright_);
+    } else if (id == kCcVolume) {
+        if (t < 0) {
+            dragVol_ = false;
+            return;
+        }
+        dragVol_ = !done;
+        vol_ = t;
+        if (st_.muted && t > 0.01f) {
+            sys::SetMuted(false);
+            st_.muted = false;
+        }
+        sys::SetVolume(t);
+    }
+}
+
+void ControlCenter::OnWheel(float notches) {
+    if (wifiPage_ || !st_.hasAudio) return;
+    vol_ = mc::Clamp(vol_ + notches * 0.04f, 0, 1);
+    sys::SetVolume(vol_);
+    Repaint();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Calendar and notifications
+
+namespace {
+const wchar_t* kMonthsId[] = {L"Januari", L"Februari", L"Maret",     L"April",   L"Mei",      L"Juni",
+                              L"Juli",    L"Agustus",  L"September", L"Oktober", L"November", L"Desember"};
+const wchar_t* kMonthsEn[] = {L"January", L"February", L"March",     L"April",   L"May",      L"June",
+                              L"July",    L"August",   L"September", L"October", L"November", L"December"};
+const wchar_t* kDayFullId[] = {L"Minggu", L"Senin", L"Selasa", L"Rabu", L"Kamis", L"Jumat", L"Sabtu"};
+const wchar_t* kDayFullEn[] = {L"Sunday", L"Monday", L"Tuesday", L"Wednesday", L"Thursday", L"Friday", L"Saturday"};
+const wchar_t* kDayShortId[] = {L"Min", L"Sen", L"Sel", L"Rab", L"Kam", L"Jum", L"Sab"};
+const wchar_t* kDayShortEn[] = {L"Sun", L"Mon", L"Tue", L"Wed", L"Thu", L"Fri", L"Sat"};
+
+enum : int { kCalPrev = 1, kCalNext = 2, kCalToday = 3, kCalClear = 4, kCalSettings = 5, kCalNotice0 = 100 };
+
+// 0 = Sunday.
+int DayOfWeek(int y, int m, int d) {
+    static const int t[] = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4};
+    if (m < 3) y -= 1;
+    return (y + y / 4 - y / 100 + y / 400 + t[m - 1] + d) % 7;
+}
+int DaysIn(int y, int m) {
+    static const int d[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    if (m == 2 && ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0)) return 29;
+    return d[m - 1];
+}
+// First day of the week from Windows' regional settings, as 0 = Sunday.
+int FirstDay() {
+    wchar_t buf[4] = {};
+    if (GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_IFIRSTDAYOFWEEK, buf, 4)) {
+        const int v = _wtoi(buf); // 0 = Monday ... 6 = Sunday
+        return (v + 1) % 7;
+    }
+    return 1;
+}
+size_t ShownNotices() { return std::min<size_t>(App::Get().Notices().size(), 4); }
+} // namespace
+
+bool CalendarPanel::Create() { return CreatePanel(L"MacClone.Calendar", L"MacClone Calendar"); }
+
+void CalendarPanel::OnOpen() {
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    year_ = st.wYear;
+    month_ = st.wMonth;
+}
+
+void CalendarPanel::Refresh() {
+    if (IsOpen()) Resize();
+}
+
+float CalendarPanel::PanelH() {
+    const size_t n = ShownNotices();
+    const float notes = n ? n * 58.0f : 44.0f;
+    return 14 + 44 + 10 + 34 + 24 + 6 * 34 + 14 + 30 + notes + 8 + 30 + 8;
+}
+
+void CalendarPanel::Shift(int months) {
+    int m = month_ - 1 + months;
+    year_ += m >= 0 ? m / 12 : -((11 - m) / 12);
+    m = ((m % 12) + 12) % 12;
+    month_ = m + 1;
+    Repaint();
+}
+
+void CalendarPanel::DrawUI(ID2D1DeviceContext* dc) {
+    DrawPanelGlass(dc);
+    const auto& th = Th();
+    const bool id = mc::Indonesian();
+    const D2D1_RECT_F p = Inset(PanelRect(), 14, 14);
+    SYSTEMTIME now;
+    GetLocalTime(&now);
+    float y = p.top;
+
+    // Today, written out.
+    {
+        std::wstring big = std::wstring((id ? kDayFullId : kDayFullEn)[now.wDayOfWeek % 7]);
+        std::wstring date = id ? std::to_wstring(now.wDay) + L" " + kMonthsId[now.wMonth - 1] + L" " + std::to_wstring(now.wYear)
+                               : std::wstring(kMonthsEn[now.wMonth - 1]) + L" " + std::to_wstring(now.wDay) + L", " +
+                                     std::to_wstring(now.wYear);
+        Text(dc, big, D2D1::RectF(p.left + 2, y, p.right, y + 24), 18.0f, th.text, ui::kLeft, DWRITE_FONT_WEIGHT_BOLD);
+        Text(dc, date, D2D1::RectF(p.left + 2, y + 24, p.right, y + 42), 12.5f, th.text2);
+    }
+    y += 44 + 10;
+
+    // Month header.
+    {
+        const std::wstring title = std::wstring((id ? kMonthsId : kMonthsEn)[month_ - 1]) + L" " + std::to_wstring(year_);
+        Text(dc, title, D2D1::RectF(p.left + 2, y, p.right - 100, y + 30), 14.5f, th.text, ui::kLeft, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        const D2D1_RECT_F prev = D2D1::RectF(p.right - 92, y + 2, p.right - 66, y + 28);
+        const D2D1_RECT_F today = D2D1::RectF(p.right - 64, y + 4, p.right - 30, y + 26);
+        const D2D1_RECT_F next = D2D1::RectF(p.right - 28, y + 2, p.right - 2, y + 28);
+        HitArea(kCalPrev, prev);
+        HitArea(kCalToday, today);
+        HitArea(kCalNext, next);
+        if (Hover(kCalPrev)) FillCircle(dc, (prev.left + prev.right) / 2, (prev.top + prev.bottom) / 2, 13, th.hover);
+        if (Hover(kCalNext)) FillCircle(dc, (next.left + next.right) / 2, (next.top + next.bottom) / 2, 13, th.hover);
+        GChevron(dc, Inset(prev, 8, 7), th.text, 2);
+        GChevron(dc, Inset(next, 8, 7), th.text, 0);
+        FillCircle(dc, (today.left + today.right) / 2, (today.top + today.bottom) / 2, Hover(kCalToday) ? 6.0f : 4.5f, th.accent);
+    }
+    y += 34;
+
+    // Week day names.
+    const int first = FirstDay();
+    const float cw = (p.right - p.left) / 7;
+    for (int i = 0; i < 7; ++i) {
+        const int d = (first + i) % 7;
+        Text(dc, (id ? kDayShortId : kDayShortEn)[d], D2D1::RectF(p.left + i * cw, y, p.left + (i + 1) * cw, y + 20), 11.0f,
+             (d == 0) ? Alpha(th.danger, 0.85f) : th.text3, ui::kCenter, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    }
+    y += 24;
+
+    // Days.
+    {
+        const int lead = (DayOfWeek(year_, month_, 1) - first + 7) % 7;
+        const int days = DaysIn(year_, month_);
+        const int pm = month_ == 1 ? 12 : month_ - 1, py = month_ == 1 ? year_ - 1 : year_;
+        const int prevDays = DaysIn(py, pm);
+        for (int cell = 0; cell < 42; ++cell) {
+            const int row = cell / 7, col = cell % 7;
+            int day = cell - lead + 1;
+            bool inMonth = true;
+            if (day < 1) {
+                day += prevDays;
+                inMonth = false;
+            } else if (day > days) {
+                day -= days;
+                inMonth = false;
+            }
+            const float cx = p.left + col * cw + cw / 2, cy = y + row * 34 + 17;
+            const bool isToday = inMonth && day == now.wDay && month_ == now.wMonth && year_ == now.wYear;
+            const int dow = (first + col) % 7;
+            D2D1_COLOR_F c = inMonth ? (dow == 0 ? Alpha(th.danger, 0.9f) : th.text) : th.text3;
+            if (isToday) {
+                FillCircle(dc, cx, cy, 14, th.accent);
+                c = th.onAccent;
+            }
+            Text(dc, std::to_wstring(day), D2D1::RectF(cx - 16, cy - 10, cx + 16, cy + 10), 13.0f, c, ui::kCenter,
+                 isToday ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_NORMAL);
+        }
+    }
+    y += 6 * 34 + 14;
+    dc->FillRectangle(D2D1::RectF(p.left, y - 7, p.right, y - 6.5f), Gfx::Get().Brush(th.separator));
+
+    // Notifications (MacClone's own notices; Windows doesn't let other apps read its notifications).
+    {
+        Text(dc, mc::T(L"Notifikasi", L"Notifications"), D2D1::RectF(p.left + 2, y, p.right - 80, y + 26), 13.5f, th.text,
+             ui::kLeft, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        const auto& notes = App::Get().Notices();
+        if (!notes.empty()) {
+            const D2D1_RECT_F clr = D2D1::RectF(p.right - 70, y + 2, p.right, y + 24);
+            Row(dc, kCalClear, clr, 11);
+            Text(dc, mc::T(L"Hapus", L"Clear"), clr, 12.0f, th.accent, ui::kCenter);
+        }
+        y += 30;
+        const size_t n = ShownNotices();
+        if (n == 0) {
+            Text(dc, mc::T(L"Tidak ada notifikasi", L"No notifications"), D2D1::RectF(p.left, y, p.right, y + 36), 12.5f, th.text3,
+                 ui::kCenter);
+            y += 44;
+        } else {
+            for (size_t i = 0; i < n; ++i) {
+                const Notice& nt = notes[notes.size() - 1 - i];
+                const D2D1_RECT_F r = D2D1::RectF(p.left, y, p.right, y + 52);
+                FillRR(dc, r, 12, th.dark ? Rgba(255, 255, 255, 0.08f) : Rgba(255, 255, 255, 0.5f));
+                HitArea(kCalNotice0 + static_cast<int>(i), r);
+                wchar_t t[16];
+                swprintf(t, 16, id ? L"%02d.%02d" : L"%02d:%02d", nt.when.wHour, nt.when.wMinute);
+                Text(dc, nt.title, D2D1::RectF(r.left + 12, r.top + 7, r.right - 54, r.top + 25), 12.5f, th.text, ui::kLeft,
+                     DWRITE_FONT_WEIGHT_SEMI_BOLD);
+                Text(dc, t, D2D1::RectF(r.right - 52, r.top + 7, r.right - 10, r.top + 25), 11.0f, th.text3, ui::kRight);
+                Text(dc, nt.body, D2D1::RectF(r.left + 12, r.top + 25, r.right - 10, r.bottom - 7), 11.5f, th.text2);
+                y += 58;
+            }
+        }
+    }
+    y += 8;
+    const D2D1_RECT_F r = D2D1::RectF(p.left, y, p.right, y + 30);
+    Row(dc, kCalSettings, r, 8);
+    Text(dc, mc::T(L"Pengaturan Tanggal & Waktu…", L"Date & Time Settings…"), Inset(r, 10, 0), 12.5f, th.text);
+}
+
+void CalendarPanel::OnClick(int id) {
+    switch (id) {
+    case kCalPrev:
+        Shift(-1);
+        return;
+    case kCalNext:
+        Shift(1);
+        return;
+    case kCalToday:
+        OnOpen();
+        Repaint();
+        return;
+    case kCalClear:
+        App::Get().ClearNotices();
+        Resize();
+        return;
+    case kCalSettings:
+        Close();
+        sys::OpenSettingsPage(L"ms-settings:dateandtime");
+        return;
+    default:
+        break;
+    }
+}
+
+void CalendarPanel::OnWheel(float notches) { Shift(notches > 0 ? -1 : 1); }
+
+bool CalendarPanel::OnKey(WPARAM vk) {
+    if (vk == VK_LEFT || vk == VK_PRIOR) {
+        Shift(-1);
+        return true;
+    }
+    if (vk == VK_RIGHT || vk == VK_NEXT) {
+        Shift(1);
+        return true;
+    }
+    return Panel::OnKey(vk);
+}

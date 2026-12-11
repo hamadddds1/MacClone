@@ -1,0 +1,88 @@
+// Settings stored in %APPDATA%\MacClone\macclone.ini (UTF-16, so any path works).
+#pragma once
+#include "common.h"
+
+struct Config {
+    // General
+    bool indonesian = false;
+    int theme = 0;               // 0 auto (follow Windows), 1 light, 2 dark
+    bool hideTaskbar = true;     // hide the Windows taskbar while MacClone runs
+    bool firstRunDone = false;   // the intro has been finished once
+    bool reduceMotion = false;
+    std::wstring uiFont = L"Inter"; // interface font: "Inter" (bundled), "" = Windows' Segoe UI, or an installed family
+    int accent = 0;              // theme color: 0 blue 1 purple 2 pink 3 red 4 orange 5 yellow 6 green 7 graphite
+    // Full screen: the dock and menu bar stay on top of maximized and full-screen apps (like the
+    // Windows taskbar). Games are detected separately.
+    bool hideInFullscreen = false; // hide for every full-screen app
+    bool hideInGames = true;       // hide while a game runs full screen
+
+    // Modules: every feature can be switched off; a module that is off isn't created at all.
+    bool modMenuBar = true;
+    bool modDock = true;
+    bool modControlCenter = true;
+    bool modLauncher = true;
+    bool modNotifications = true;   // MacClone's banners and notification list
+    bool notifyOtherApps = true;    // also show notifications other apps send to Windows (Discord…)
+    bool hideWindowsBanners = false; // turn Windows' own banners off while MacClone runs
+    bool modHotCorners = false;
+    bool modPerfOverlay = false;    // FPS / frame time / CPU / RAM in a corner
+    int hotCorner[4] = {1, 2, 3, 4}; // top-left, top-right, bottom-left, bottom-right; see HotCornerAction
+    // Glass
+    int glass = 0;               // 0 live blur of what is behind, 1 wallpaper blur, 2 solid
+    int blur = 28;               // blur strength (DIPs)
+    int tint = 45;               // how strongly the glass is tinted, 0..100
+
+    // Dock
+    int iconSize = 40;           // DIPs when not magnified
+    bool magnify = true;
+    int maxIconSize = 68;        // DIPs under the pointer when magnified
+    bool autoHide = false;
+    bool bounce = true;
+    bool showApps = true;        // the Apps (launcher) icon at the start
+    bool showDownloads = true;   // the Downloads folder before the Trash
+    bool showTrash = true;
+    bool clickToMinimize = true;
+    bool reserveSpace = true;    // maximized windows stop above the dock
+    std::vector<std::wstring> pinned;
+    // Dock background: 0 glass only, 1 an animated GIF the user picked, 2 a built-in animation.
+    int dockBg = 0;
+    std::wstring dockGif;        // path of the GIF
+    int dockAnim = 0;            // built-in: 0 ASCII rain, 1 ASCII waves, 2 stars, 3 aurora, 4 ASCII fire
+    int dockBgOpacity = 70;      // 0..100
+    int dockBgFps = 24;          // frame cap: 12, 24 or 30
+    bool dockBgPauseOnBattery = true; // pause on battery saver
+
+    // Menu bar
+    bool clock24 = true;
+    bool showSeconds = false;
+    bool showDay = true;
+    bool showDate = true;
+    bool showBattery = true;
+    bool showWifi = true;
+    bool showVolume = true;
+    bool menuBarGlass = true;    // false: fully see-through like macOS Tahoe
+
+    // Launcher
+    int launcherHotkey = 0;      // 0 Alt+Space, 1 Ctrl+Space
+    bool calculator = true;
+
+    // Window animations (off until the user turns them on after a warning)
+    bool winAnim = false;
+    bool winAnimWarned = false;  // the warning was shown and accepted once
+    int winAnimEffect = 0;       // 0 genie, 1 scale
+    std::vector<std::wstring> winAnimExclude; // exe names, lower case
+
+    // Recovery
+    bool watchdog = true;        // restart MacClone after a crash
+
+    std::wstring path;
+
+    void Load();
+    void Save() const;
+};
+
+namespace startup {
+// The "start with Windows" entry under HKCU\...\Run.
+bool IsEnabled();
+void Set(bool enabled, const std::wstring& exe);
+} // namespace startup

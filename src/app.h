@@ -1,0 +1,173 @@
+// The MacClone shell: owns every window, the settings, the glass and the frame loop.
+#pragma once
+#include "config.h"
+#include "imm.h"
+#include "menu.h"
+
+#include <memory>
+
+class Dock;
+class MenuBar;
+class ControlCenter;
+class CalendarPanel;
+class Launcher;
+class SettingsWindow;
+class Intro;
+class Banner;
+class Alert;
+class WinAnim;
+class AppBarSlot;
+
+struct Notice {
+    std::wstring title, body;
+    SYSTEMTIME when = {};
+};
+
+class App {
+public:
+    static App& Get();
+
+    // Runs the shell until it quits. Returns the process exit code.
+    int Run(const std::wstring& cmdLine);
+    // For the installer and uninstaller: graphics, theme and glass only (no taskbar changes,
+    // no hooks, nothing written to disk). RunTool runs the frame loop until Quit().
+    bool InitTool(bool layered);
+    int RunTool();
+    // Ends the shell. code 0: normal quit (the watchdog ends too). 2: restart.
+    void Quit(int code = 0);
+    void ResetQuit() { quit_ = false; exitCode_ = 0; }
+
+    Config& Cfg() { return cfg_; }
+    void SaveConfig() { cfg_.Save(); }
+    // Settings changed: re-apply them everywhere.
+    void ApplyConfig();
+
+    HWND Hwnd() const { return hwnd_; }
+    bool Dark() const { return dark_; }
+    bool Fullscreen() const { return fullscreen_; }
+    // A game is running full screen in front (animations pause, hot corners rest).
+    bool GameMode() const { return game_; }
+    // The shell's app bars heard that a full-screen app opened or closed.
+    void OnFullscreenNotice() { CheckFullscreen(); }
+    void RunHotCorner(int corner);
+
+    // Primary monitor and its full rectangle (pixels).
+    HMONITOR Monitor() const { return monitor_; }
+    RECT MonitorRect() const { return monRect_; }
+    // The space left for app windows (pixels).
+    RECT WorkRect() const;
+    // Menu bar height in pixels on the primary monitor.
+    int MenuBarHeight() const;
+    float MonitorScale() const { return monScale_; }
+
+    // The app window that was in front before MacClone took focus.
+    HWND LastAppWindow() const { return lastApp_; }
+
+    // Shared menu.
+    MenuPopup& Menu() { return *menu_; }
+
+    // Panels.
+    void ToggleControlCenter();
+    void ToggleCalendar();
+    void ToggleLauncher(bool appsGrid = false);
+    void OpenSettings(int page = -1);
+    void ShowIntro();
+    void CloseTransientPanels(Surface* except = nullptr);
+    void Notify(const std::wstring& title, const std::wstring& body);
+    // Notifications from other apps arrived (WM_MC_TOASTS).
+    void OnToasts();
+    // Hides or restores Windows' own banners to match the settings.
+    void ApplyWindowsBanners();
+    const std::vector<Notice>& Notices() const { return notices_; }
+    void ClearNotices() { notices_.clear(); }
+    // A modal-looking alert with up to 3 buttons. onDone gets the index of the button pressed
+    // (-1 if closed).
+    void ShowAlert(const std::wstring& title, const std::wstring& body, std::vector<std::wstring> buttons,
+                   std::function<void(int)> onDone, bool warning = false);
+
+    // nullptr when that module is switched off.
+    Dock* DockPtr() { return dock_.get(); }
+    MenuBar* BarPtr() { return bar_.get(); }
+    WinAnim* Anim() { return winanim_.get(); }
+
+    // The glass needs to know which screen areas it must keep fresh.
+    void GlassChanged() { glassDirty_ = true; }
+
+    // The space reserved at the top and bottom of the screen changed.
+    void UpdateReservedSpace();
+
+    // Shows the Windows taskbar for a moment (tray icons).
+    void PeekTray();
+
+    // Settings actions.
+    void ReindexApps();
+    void RestoreTaskbarNow();
+    void RunBenchmark();
+
+private:
+    static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l);
+    LRESULT Handle(UINT m, WPARAM w, LPARAM l);
+    bool Init(const std::wstring& cmdLine);
+    void Shutdown();
+    void Loop();
+    void UpdateMonitor();
+    void UpdateTheme();
+    void UpdateGlassInterest();
+    void OnForeground(HWND h);
+    void CheckFullscreen();
+    void RegisterHotkeys();
+    static void CALLBACK WinEventProc(HWINEVENTHOOK, DWORD ev, HWND h, LONG obj, LONG child, DWORD, DWORD);
+    void ApplyModules();
+    void HideTaskbar();
+    void ShowTaskbar();
+    void BenchFrame();
+    void BenchStep();
+    void BenchFinish();
+    void IdleTestStep();
+    void SnapshotStep();
+    void SelfTestStep();
+
+    Config cfg_;
+    HWND hwnd_ = nullptr;
+    bool quit_ = false;
+    int exitCode_ = 0;
+    bool dark_ = true;
+    bool tool_ = false;
+    bool fullscreen_ = false;
+    bool game_ = false;
+    bool glassDirty_ = true;
+    uint64_t glassSig_ = 0;
+    bool endingSession_ = false;
+    HMONITOR monitor_ = nullptr;
+    RECT monRect_ = {};
+    float monScale_ = 1.0f;
+    HWND lastApp_ = nullptr;
+    UINT taskbarCreated_ = 0;
+    UINT shellHookMsg_ = 0;
+    HPOWERNOTIFY powerNotify_ = nullptr, batteryNotify_ = nullptr, sourceNotify_ = nullptr;
+    void OnPowerChanged();
+    int powerEvents_ = 0;
+    HWINEVENTHOOK fgHook_ = nullptr, showHook_ = nullptr;
+    double lastFrame_ = 0;
+
+    std::unique_ptr<MenuPopup> menu_;
+    std::unique_ptr<Dock> dock_;
+    std::unique_ptr<MenuBar> bar_;
+    std::unique_ptr<ControlCenter> cc_;
+    std::unique_ptr<CalendarPanel> cal_;
+    std::unique_ptr<Launcher> launcher_;
+    std::unique_ptr<SettingsWindow> settings_;
+    std::unique_ptr<Intro> intro_;
+    std::unique_ptr<Banner> banner_;
+    std::vector<std::unique_ptr<Alert>> alerts_;
+    std::unique_ptr<WinAnim> winanim_;
+    std::unique_ptr<AppBarSlot> topSlot_, bottomSlot_;
+    std::vector<Notice> notices_;
+};
+
+// The glass areas of a window, in screen pixels (for the live glass).
+class GlassSource {
+public:
+    virtual ~GlassSource() = default;
+    virtual void GlassRects(std::vector<RECT>& out) = 0;
+};

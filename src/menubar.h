@@ -1,0 +1,74 @@
+// The menu bar at the top of the screen.
+// Left: the MacClone menu, the name of the app in front and its menus.
+// Right: tray icons, wifi, battery, volume, search, Control Center, then day, date and time.
+#pragma once
+#include "app.h"
+#include "sysinfo.h"
+
+class MenuBar : public ImmSurface, public GlassSource {
+public:
+    bool Create();
+    void Relayout();
+    void SetSuppressed(bool s);
+    void OnForeground(HWND h);
+    void OnStatus();
+    void OnNetworks();
+    // Settings changed (seconds on or off).
+    void RestartClock() { clock_ = ClockText(); ScheduleClock(); Repaint(); }
+    void GlassRects(std::vector<RECT>& out) override;
+    int HeightPx() const;
+    // Screen point under the right end, for panels that hang below it.
+    POINT PanelAnchor(int which) const; // 0 control center, 1 clock
+
+protected:
+    void DrawUI(ID2D1DeviceContext* dc) override;
+    void OnClick(int id) override;
+    void OnHover(int id) override;
+    void TickUI(double now, float dt) override;
+    LRESULT HandleMore(UINT m, WPARAM w, LPARAM l) override;
+
+private:
+    struct Title {
+        std::wstring text;
+        int index = -1;        // position in the app's real menu, or generic menu number
+        D2D1_RECT_F r = {};
+    };
+    void BuildTitles();
+    void OpenTitle(int id);
+    void OpenLogoMenu();
+    void OpenAppMenu();
+    void OpenWifiMenu();
+    void OpenBatteryMenu();
+    std::vector<MenuItem> BatteryItems();
+    std::vector<MenuItem> RealMenu(HMENU menu, int depth);
+    std::vector<MenuItem> GenericMenu(int which);
+    std::wstring ClockText() const;
+    void SendKeys(std::vector<WORD> keys);
+    void SetOpen(int id);
+    void ScheduleClock();
+
+    HWND target_ = nullptr;        // the app window the menus act on
+    std::wstring appName_;
+    HMENU realMenu_ = nullptr;
+    std::vector<Title> titles_;
+    int openId_ = -1;              // the title whose menu is open
+    bool suppressed_ = false;
+    bool wifiMenuWanted_ = false;
+    std::wstring clock_;
+    D2D1_RECT_F ccRect_ = {}, clockRect_ = {};
+    glass::Cache cache_;
+};
+
+// Ids of the menu bar's parts.
+enum : int {
+    kBarLogo = 1,
+    kBarApp = 2,
+    kBarTitle0 = 10,
+    kBarClock = 100,
+    kBarCC = 101,
+    kBarSearch = 102,
+    kBarVolume = 103,
+    kBarWifi = 104,
+    kBarBattery = 105,
+    kBarTray = 106,
+};

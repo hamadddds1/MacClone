@@ -1,0 +1,66 @@
+name: Build
+
+# Builds MacClone.exe and the installer MacCloneSetup.exe with MinGW-w64 on Linux.
+# Every push and pull request uploads both as a workflow artifact.
+# A tag like v2.2.0 also creates a GitHub release with the installer attached.
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MinGW-w64 (posix threads)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64
+
+      - name: Build
+        env:
+          CXX: x86_64-w64-mingw32-g++-posix
+          WINDRES: x86_64-w64-mingw32-windres
+        run: ./build-mingw.sh
+
+      - name: Check the output
+        run: |
+          ls -l build/MacClone.exe build/MacCloneSetup.exe
+          file build/MacClone.exe build/MacCloneSetup.exe
+          sha256sum build/MacClone.exe build/MacCloneSetup.exe | tee build/SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MacClone-${{ github.sha }}
+          path: |
+            build/MacClone.exe
+            build/MacCloneSetup.exe
+            build/SHA256SUMS.txt
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: MacClone-${{ github.sha }}
+          path: out
+      - name: Create the release with the installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" out/MacCloneSetup.exe out/MacClone.exe out/SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --title "MacClone $TAG" --generate-notes
