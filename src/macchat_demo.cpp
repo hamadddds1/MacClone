@@ -18,16 +18,19 @@ std::vector<ModelInfo> DemoModels() {
     m[0].provider = L"Demo model";
     m[0].efforts = {L"low", L"medium", L"high"};
     m[0].defaultEffort = 0;
+    m[0].contextWindow = 128000;
     m[1].id = L"demo-balanced";
     m[1].name = L"Balanced";
     m[1].provider = L"Demo model";
     m[1].efforts = {L"low", L"medium", L"high", L"max"};
     m[1].defaultEffort = 1;
+    m[1].contextWindow = 200000;
     m[2].id = L"demo-deep";
     m[2].name = L"Deep Think";
     m[2].provider = L"Demo model";
     m[2].efforts = {L"low", L"medium", L"high", L"max"};
     m[2].defaultEffort = 2;
+    m[2].contextWindow = 200000;
     return m;
 }
 
@@ -209,6 +212,7 @@ void DemoReply(const Request& request, const EventSink& emit, const std::atomic<
     d.type = EventType::Done;
     d.inputTokens = 18240;
     d.outputTokens = 1312;
+    d.contextTokens = 19552;
     emit(d);
 }
 

@@ -431,11 +431,26 @@ bool HandleLine(const std::string& line, const std::wstring& chatId,
         if (!sid.empty()) { std::lock_guard<std::mutex> lk(g_mu); g_sessions[chatId] = Widen(sid); }
         return false;
     }
+    if (type == "compaction" || line.find("\"type\":\"compaction\"") != std::string::npos) {
+        Event e; e.type = EventType::Compacted; emit(e);
+        return false;
+    }
     if (type == "step_finish") {
         if (JStr(line, "reason") != "stop") return false;
         Event e; e.type = EventType::Done;
-        e.inputTokens = JInt(line, "input");
-        e.outputTokens = JInt(line, "output");
+        // "tokens":{"input":..,"output":..,"reasoning":..,"cache":{"read":..,"write":..}}
+        size_t at = line.find("\"tokens\":");
+        const std::string tok = at == std::string::npos ? line : line.substr(at);
+        e.inputTokens = JInt(tok, "input");
+        e.outputTokens = JInt(tok, "output");
+        int cacheRead = 0, cacheWrite = 0;
+        at = tok.find("\"cache\":");
+        if (at != std::string::npos) {
+            const std::string c = tok.substr(at, 120);
+            cacheRead = JInt(c, "read");
+            cacheWrite = JInt(c, "write");
+        }
+        e.contextTokens = e.inputTokens + e.outputTokens + JInt(tok, "reasoning") + cacheRead + cacheWrite;
         emit(e);
         return true;
     }
@@ -472,10 +487,23 @@ std::wstring BackendPath() {
 
 bool Configured() { return true; }
 
+std::wstring BackendSession(const std::wstring& chatId) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    auto it = g_sessions.find(chatId);
+    return it == g_sessions.end() ? L"" : it->second;
+}
+
+void SetBackendSession(const std::wstring& chatId, const std::wstring& backendId) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (backendId.empty()) g_sessions.erase(chatId);
+    else g_sessions[chatId] = backendId;
+}
+
 std::vector<ModelInfo> Models() {
     std::vector<ModelInfo> v;
     auto add = [&](const wchar_t* id, const wchar_t* name) {
-        ModelInfo m; m.id = id; m.name = name; m.provider = L"OpenCode Free"; v.push_back(m);
+        // opencode's free models keep about 128k tokens in mind; the meter is a guide, not exact.
+        ModelInfo m; m.id = id; m.name = name; m.provider = L"OpenCode Free"; m.contextWindow = 128000; v.push_back(m);
     };
     add(L"opencode/deepseek-v4.1-flash-free", L"DeepSeek Flash");
     add(L"opencode/nemotron-3.5-lightning-free", L"Nemotron Lightning");

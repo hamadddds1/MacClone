@@ -36,6 +36,15 @@ public:
     };
     Stats LastReplyStats() const;
     bool Demo() const { return demo_; }
+    // Where chats are kept between runs (one file each). Empty: chats are not kept (tests).
+    void SetStoreDir(const std::wstring& dir) { storeDir_ = dir; }
+    // Tests: saves the open chat to `dir`, reads it back and compares. Empty string: they match.
+    std::wstring TestSaveLoad(const std::wstring& dir);
+    // Tests and snapshots: fills the chat list with a few made-up chats (two pinned, older days).
+    void TestFillList();
+    int ChatCount() const { return static_cast<int>(sessions_.size()); }
+    // Tests: renames the open chat by typing, the way the list's Rename does. True when it took.
+    bool TestRename(const std::wstring& name);
 
 protected:
     void DropCaches() override { cache_ = glass::Cache(); }
@@ -95,6 +104,7 @@ public:
         double copiedAt = -10;
         bool copyOk = false;
         std::wstring model, effort;
+        std::wstring modelKey; // the model's id and name, for its icon
     };
     struct Session {
         std::wstring id, title;
@@ -102,6 +112,11 @@ public:
         int model = 0, effort = 1;
         SYSTEMTIME when = {};
         double born = 0;
+        bool pinned = false;
+        uint64_t updated = 0;     // FILETIME (UTC) of the last message; orders the list
+        int ctxUsed = 0;          // tokens of the model's context the chat fills (from the last reply)
+        bool compacted = false;   // the backend summarized the chat to make room
+        bool saved = false;       // has a file in the chats folder
     };
 
 private:
@@ -123,6 +138,16 @@ private:
     void Apply(Session& s, Turn& t, const macchat::Event& e);
     void Finish(Turn& t, bool stopped, bool failed);
     void OpenModelMenu();
+    // The chat list: kept in files, ordered pinned first then newest, renamed in place.
+    void LoadChats();
+    void SaveChat(Session& s);
+    void ForgetChat(const Session& s);
+    void SortChats();
+    void OpenChatMenu(size_t i);
+    void DeleteChat(size_t i);
+    void StartRename(size_t i);
+    void EndRename(bool keep);
+    bool RenameKey(WPARAM vk);
     void ChooseBackend();
     bool CopyText(const std::wstring& s);
     std::wstring FinalText(const Turn& t) const;
@@ -150,6 +175,13 @@ private:
     void Backspace(bool word);
     void DeleteFwd();
     void ResetCaret();
+
+    std::wstring storeDir_;
+    int renaming_ = -1; // the chat whose name is being edited
+    std::wstring renameText_;
+    bool renameAll_ = false;
+    float sideScroll_ = 0, sideScrollTarget_ = 0, sideContentH_ = 0, sideViewH_ = 0;
+    Sp sideScrollS_, sideSelS_, ctxS_;
 
     std::vector<macchat::ModelInfo> models_;
     bool demo_ = true;

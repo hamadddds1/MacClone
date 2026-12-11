@@ -43,6 +43,7 @@ struct ModelInfo {
     std::vector<std::wstring> efforts; // effort levels this model takes, e.g. {L"low", L"medium", L"high", L"max"}
                                       // (empty: the effort control is hidden for this model)
     int defaultEffort = 1;            // index into efforts
+    int contextWindow = 0;            // tokens the model can keep in mind at once (0: unknown, no meter)
 };
 
 // What a tool call is about; picks its icon and wording.
@@ -75,8 +76,9 @@ enum class EventType {
     ToolEnd,       // id, ok, text (optional short result): the call finished
     FileEdit,      // id, detail = path, added, removed, diff: a file was changed
     Todos,         // todos: the current plan (replaces the previous list)
+    Compacted,     // the backend summarized the conversation to make room (MacChat shows a note)
     Error,         // text: something failed; ends the reply
-    Done,          // the reply is complete; inputTokens / outputTokens optional
+    Done,          // the reply is complete; inputTokens / outputTokens / contextTokens optional
 };
 
 struct Event {
@@ -91,6 +93,7 @@ struct Event {
     std::vector<DiffLine> diff;
     std::vector<TodoItem> todos;
     int inputTokens = 0, outputTokens = 0;
+    int contextTokens = 0; // Done: how much of the model's context the conversation now fills
 };
 
 // Thread-safe; returns at once.
@@ -117,6 +120,10 @@ void Stop();
 // menu; empty: look for it. BackendPath() says which program would be used now (empty: none found).
 void SetBackendPath(const std::wstring& path);
 std::wstring BackendPath();
+// The backend's own id for a chat (opencode's session id), so a chat MacChat saved can carry on
+// where it left off after MacClone restarts. Empty: none yet.
+std::wstring BackendSession(const std::wstring& chatId);
+void SetBackendSession(const std::wstring& chatId, const std::wstring& backendId);
 
 // ---- Demo mode (macchat_demo.cpp) --------------------------------------------------------------
 std::vector<ModelInfo> DemoModels();

@@ -306,7 +306,7 @@ std::vector<bt::Device> TestDevices() {
 const wchar_t* kSnapStages[] = {L"desktop",        L"controlcenter",  L"calendar",       L"calendar-open",  L"logomenu",       L"appmenu",        L"launcher-search", L"spotlight-settings", L"spotlight-convert", L"launcher-chrome",
                                 L"launcher-grid",  L"settings-modules", L"settings-look", L"settings-dock",  L"settings-notify", L"settings-winanim",
                                 L"settings-system", L"settings-about", L"banner",        L"alert",          L"intro-hello",
-                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"switcher", L"quicklook-image", L"quicklook-text", L"livetext", L"shot-thumb", L"clip", L"focus", L"wallpaper", L"settings-wallpaper", L"settings-corners", L"island", L"island-player", L"island-device", L"island-power", L"bar-stats", L"bar-privacy", L"island-camera", L"calendar-events", L"music-sources", L"markup", L"stage", L"widgets", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
+                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"chat-list", L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"switcher", L"quicklook-image", L"quicklook-text", L"livetext", L"shot-thumb", L"clip", L"focus", L"wallpaper", L"settings-wallpaper", L"settings-corners", L"island", L"island-player", L"island-device", L"island-power", L"bar-stats", L"bar-privacy", L"island-camera", L"calendar-events", L"music-sources", L"markup", L"stage", L"widgets", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
 
 const wchar_t* kPhaseNames[6] = {L"Dock: pointer sweeps (magnify)", L"Control Center + calendar open/close",
                                  L"Launcher grid: page slides",     L"Settings: page and module changes",
@@ -1058,6 +1058,8 @@ void App::OpenSettings(int page) {
 void App::OpenChat() {
     if (!chat_) {
         chat_ = std::make_unique<ChatWindow>();
+        // Chats are kept in %APPDATA%\MacClone\chats; tests and snapshots keep nothing.
+        if (!g_test.on && !g_snap.on) chat_->SetStoreDir(mc::DataDir() + L"\\chats");
         if (!chat_->Create()) {
             chat_.reset();
             return;
@@ -1448,6 +1450,15 @@ void App::SelfTestStep() {
             t.Check(chat_->Demo() == !macchat::Configured(),
                     macchat::Configured() ? L"MacChat uses the API in macchat_api.cpp (not the demo)"
                                           : L"MacChat runs in Demo mode while macchat_api.cpp is empty");
+            {
+                const std::wstring why = chat_->TestSaveLoad(mc::DataDir() + L"\\selftest-chats");
+                t.Check(why.empty(), L"MacChat keeps chats: a saved chat (with its activity, pin and an odd name) reads back the same" +
+                                         (why.empty() ? std::wstring() : L" (" + why + L")"));
+                const int before = chat_->ChatCount();
+                chat_->TestFillList();
+                t.Check(chat_->ChatCount() == before + 6, L"MacChat chat list: pinned and older chats sort into their sections");
+                t.Check(chat_->TestRename(L"Renamed chat"), L"MacChat chat list: a chat can be renamed in place");
+            }
             chat_->TestSend(L"Hi");
             t.Check(chat_->LastReplyStats().streaming, L"MacChat: a sent message starts a reply");
         } else {
@@ -4592,6 +4603,13 @@ void App::SnapshotStep() {
         if (intro_) intro_->NextStep();
     }
     if (st == L"chat-empty") OpenChat();
+    if (st == L"chat-list") {
+        OpenChat();
+        if (chat_) {
+            chat_->TestFillList();
+            chat_->TestReplay(L"My MacClone windows show dark square corners around the rounded edges. Can you find why and fix it?", -1, false);
+        }
+    }
     if ((st == L"player" || st == L"light-player") && !MusicOpen()) ToggleMusic(false);
     if (st == L"markup") {
         if (!markup_) {

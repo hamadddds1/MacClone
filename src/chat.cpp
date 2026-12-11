@@ -32,9 +32,11 @@ enum : int {
     kIdSend = 5,
     kIdComposer = 6,
     kIdDown = 7,
+    kIdRename = 8,
     kIdEffort0 = 20,
     kIdSession0 = 100,
     kIdChip0 = 1000,
+    kIdChatMenu0 = 3000, // + chat: the "…" button on a chat in the list
     kIdBlock0 = 10000, // + turn * 256 + block; 250 = activity toggle, 251 = copy
 };
 int BlockId(size_t turn, int part) { return kIdBlock0 + static_cast<int>(turn) * 256 + part; }
@@ -72,7 +74,8 @@ std::wstring Short(const std::wstring& s, size_t n) {
 std::wstring Tokens(int n) {
     if (n < 1000) return std::to_wstring(n);
     wchar_t b[32];
-    swprintf(b, 32, L"%.1fk", n / 1000.0);
+    if (n >= 100000 || n % 1000 == 0) swprintf(b, 32, L"%dk", (n + 500) / 1000);
+    else swprintf(b, 32, L"%.1fk", n / 1000.0);
     return b;
 }
 
@@ -250,6 +253,157 @@ void GCompose(ID2D1DeviceContext* dc, const D2D1_RECT_F& b, D2D1_COLOR_F c) {
 float g_alpha = 1.0f; // the opacity of what is being drawn (fading rows)
 D2D1_COLOR_F C(D2D1_COLOR_F c) { return Alpha(c, g_alpha); }
 
+// ---- Model marks ------------------------------------------------------------------------------
+// A small round mark for each family of models, drawn here (no logo files): a colour and a simple
+// shape that makes each family easy to tell apart in the chat list and next to replies.
+std::wstring LowerW(std::wstring s) {
+    for (auto& c : s) c = static_cast<wchar_t>(towlower(c));
+    return s;
+}
+
+void FillPath(ID2D1DeviceContext* dc, const std::vector<D2D1_POINT_2F>& pts, D2D1_COLOR_F c) {
+    ComPtr<ID2D1PathGeometry> g;
+    Gfx::Get().Factory()->CreatePathGeometry(&g);
+    ComPtr<ID2D1GeometrySink> sk;
+    if (!g || FAILED(g->Open(&sk)) || pts.size() < 3) return;
+    sk->BeginFigure(pts[0], D2D1_FIGURE_BEGIN_FILLED);
+    for (size_t i = 1; i < pts.size(); ++i) sk->AddLine(pts[i]);
+    sk->EndFigure(D2D1_FIGURE_END_CLOSED);
+    sk->Close();
+    dc->FillGeometry(g.Get(), Gfx::Get().Brush(c));
+}
+
+void ModelMark(ID2D1DeviceContext* dc, float cx, float cy, float r, const std::wstring& key) {
+    const std::wstring k = LowerW(key);
+    auto has = [&](const wchar_t* w) { return k.find(w) != std::wstring::npos; };
+    const D2D1_COLOR_F white = C(Rgba(255, 255, 255));
+    auto letter = [&](const wchar_t* t, D2D1_COLOR_F bg) {
+        FillCircle(dc, cx, cy, r, C(bg));
+        Text(dc, t, D2D1::RectF(cx - r, cy - r, cx + r, cy + r), r * 1.15f, white, kCenter, DWRITE_FONT_WEIGHT_BOLD);
+    };
+    if (has(L"deepseek")) {
+        // Blue, with a little whale: a round body, a tail flicked up and an eye.
+        FillCircle(dc, cx, cy, r, C(Rgba(77, 107, 254)));
+        dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx - r * 0.12f, cy + r * 0.12f), r * 0.50f, r * 0.34f), Gfx::Get().Brush(white));
+        FillPath(dc, {{cx + r * 0.25f, cy + r * 0.05f}, {cx + r * 0.70f, cy - r * 0.42f}, {cx + r * 0.62f, cy + r * 0.12f}, {cx + r * 0.30f, cy + r * 0.30f}}, white);
+        FillCircle(dc, cx - r * 0.38f, cy + r * 0.04f, r * 0.08f, C(Rgba(77, 107, 254)));
+    } else if (has(L"nemotron") || has(L"nvidia")) {
+        // Green, with an eye drawn as a swirl.
+        FillCircle(dc, cx, cy, r, C(Rgba(118, 185, 0)));
+        ArcStroke(dc, cx, cy, r * 0.55f, 200, 520, white, r * 0.16f);
+        ArcStroke(dc, cx + r * 0.05f, cy, r * 0.27f, 30, 300, white, r * 0.14f);
+        FillCircle(dc, cx + r * 0.05f, cy, r * 0.09f, white);
+    } else if (has(L"pickle")) {
+        // Dark green, with a pickle lying on its side.
+        FillCircle(dc, cx, cy, r, C(Rgba(62, 112, 46)));
+        const D2D1_COLOR_F pk = C(Rgba(181, 217, 107));
+        D2D1_MATRIX_3X2_F old;
+        dc->GetTransform(&old);
+        dc->SetTransform(D2D1::Matrix3x2F::Rotation(-35, D2D1::Point2F(cx, cy)) * old);
+        FillRR(dc, D2D1::RectF(cx - r * 0.66f, cy - r * 0.30f, cx + r * 0.66f, cy + r * 0.30f), r * 0.30f, pk);
+        for (int i = -1; i <= 1; ++i) FillCircle(dc, cx + i * r * 0.32f, cy + (i == 0 ? 0.08f : -0.06f) * r, r * 0.07f, C(Rgba(62, 112, 46)));
+        dc->SetTransform(old);
+    } else if (has(L"claude") || has(L"anthropic")) {
+        FillCircle(dc, cx, cy, r, C(Rgba(217, 119, 87)));
+        GSpark(dc, cx, cy, r * 0.62f, white);
+    } else if (has(L"gemini") || has(L"google")) {
+        auto br = Gradient(dc, D2D1::Point2F(cx - r, cy - r), D2D1::Point2F(cx + r, cy + r), C(Rgba(66, 133, 244)), C(Rgba(155, 114, 203)));
+        dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), r, r), br.Get());
+        GSpark(dc, cx, cy, r * 0.66f, white);
+    } else if (has(L"gpt") || has(L"openai") || has(L"/o3") || has(L"/o4")) {
+        // Dark, with a hexagon ring.
+        FillCircle(dc, cx, cy, r, C(Rgba(32, 33, 35)));
+        for (int i = 0; i < 6; ++i) {
+            const float a0 = (60.0f * i + 30) * 3.14159265f / 180, a1 = (60.0f * (i + 1) + 30) * 3.14159265f / 180;
+            Line(dc, D2D1::Point2F(cx + std::cos(a0) * r * 0.5f, cy + std::sin(a0) * r * 0.5f),
+                 D2D1::Point2F(cx + std::cos(a1) * r * 0.5f, cy + std::sin(a1) * r * 0.5f), white, r * 0.14f);
+        }
+    } else if (has(L"kimi") || has(L"moonshot")) {
+        FillCircle(dc, cx, cy, r, C(Rgba(22, 22, 26)));
+        FillCircle(dc, cx - r * 0.08f, cy, r * 0.52f, white);
+        FillCircle(dc, cx + r * 0.14f, cy - r * 0.12f, r * 0.46f, C(Rgba(22, 22, 26)));
+    } else if (has(L"grok") || has(L"xai") || has(L"x-ai")) {
+        FillCircle(dc, cx, cy, r, C(Rgba(16, 16, 18)));
+        Line(dc, D2D1::Point2F(cx - r * 0.38f, cy + r * 0.42f), D2D1::Point2F(cx + r * 0.38f, cy - r * 0.42f), white, r * 0.16f);
+    } else if (has(L"qwen")) {
+        letter(L"Q", Rgba(97, 92, 237));
+    } else if (has(L"glm") || has(L"zhipu") || has(L"z-ai")) {
+        letter(L"Z", Rgba(56, 89, 255));
+    } else if (has(L"mistral") || has(L"devstral") || has(L"codestral")) {
+        letter(L"M", Rgba(250, 82, 15));
+    } else if (has(L"llama") || has(L"meta")) {
+        letter(L"L", Rgba(8, 102, 255));
+    } else if (has(L"minimax")) {
+        letter(L"M", Rgba(230, 60, 90));
+    } else {
+        // Anything else (and the demo): MacChat's own orb.
+        auto br = Gradient(dc, D2D1::Point2F(cx - r, cy - r), D2D1::Point2F(cx + r, cy + r), C(Th().accent), C(Rgba(175, 82, 222)));
+        dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), r, r), br.Get());
+        GSpark(dc, cx, cy, r * 0.56f, white);
+    }
+}
+
+// ---- Saving chats -----------------------------------------------------------------------------
+// One UTF-8 file per chat in %APPDATA%\MacClone\chats: a line per record, fields split by tabs,
+// with tabs, new lines and backslashes written as \t, \n and \\.
+std::wstring Esc(const std::wstring& v) {
+    std::wstring o;
+    o.reserve(v.size() + 8);
+    for (wchar_t c : v) {
+        if (c == L'\\') o += L"\\\\";
+        else if (c == L'\t') o += L"\\t";
+        else if (c == L'\n') o += L"\\n";
+        else if (c != L'\r') o += c;
+    }
+    return o;
+}
+
+std::wstring Unesc(const std::wstring& v) {
+    std::wstring o;
+    o.reserve(v.size());
+    for (size_t i = 0; i < v.size(); ++i) {
+        if (v[i] != L'\\' || i + 1 >= v.size()) {
+            o += v[i];
+            continue;
+        }
+        const wchar_t n = v[++i];
+        o += n == L't' ? L'\t' : n == L'n' ? L'\n' : n;
+    }
+    return o;
+}
+
+std::vector<std::wstring> Fields(const std::wstring& line) {
+    std::vector<std::wstring> f;
+    size_t i = 0;
+    for (;;) {
+        const size_t j = line.find(L'\t', i);
+        f.push_back(Unesc(line.substr(i, j == std::wstring::npos ? std::wstring::npos : j - i)));
+        if (j == std::wstring::npos) break;
+        i = j + 1;
+    }
+    return f;
+}
+
+uint64_t NowFileTime() {
+    FILETIME ft;
+    GetSystemTimeAsFileTime(&ft);
+    return (static_cast<uint64_t>(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+}
+
+// Days between a FILETIME and today, counted in local calendar days (0 = today).
+int DaysAgo(uint64_t ft) {
+    auto localDay = [](uint64_t t) {
+        FILETIME u{static_cast<DWORD>(t), static_cast<DWORD>(t >> 32)}, l;
+        FileTimeToLocalFileTime(&u, &l);
+        return static_cast<long long>(((static_cast<uint64_t>(l.dwHighDateTime) << 32) | l.dwLowDateTime) / 864000000000ull);
+    };
+    if (ft == 0) return 100000;
+    return static_cast<int>(std::max(0LL, localDay(NowFileTime()) - localDay(ft)));
+}
+
+int ToInt(const std::wstring& s) { return static_cast<int>(wcstol(s.c_str(), nullptr, 10)); }
+double ToNum(const std::wstring& s) { return wcstod(s.c_str(), nullptr); }
+
 std::map<std::wstring, ComPtr<IDWriteTextLayout>> g_shimmerText;
 
 bool IsActivity(const ChatWindow::Block& b) {
@@ -280,6 +434,7 @@ bool ChatWindow::Create() {
         m.name = L"Default";
         models_.push_back(m);
     }
+    LoadChats();
     NewChat();
     return true;
 }
@@ -320,8 +475,12 @@ void ChatWindow::NewChat() {
         return;
     }
     auto s = std::make_unique<Session>();
-    s->id = L"chat-" + std::to_wstring(++chatCounter_) + L"-" + std::to_wstring(GetTickCount64());
+    // Unique across runs too: the chat's file is named after it.
+    wchar_t id[64];
+    swprintf(id, 64, L"chat-%llx-%d", static_cast<unsigned long long>(NowFileTime()), ++chatCounter_);
+    s->id = id;
     s->title = L"New chat";
+    s->updated = NowFileTime();
     GetLocalTime(&s->when);
     s->born = Gfx::Get().FrameNow();
     if (!sessions_.empty()) {
@@ -333,6 +492,8 @@ void ChatWindow::NewChat() {
     }
     sessions_.insert(sessions_.begin(), std::move(s));
     cur_ = 0;
+    SortChats();
+    sideScrollTarget_ = 0;
     scroll_ = scrollTarget_ = 0;
     scrollS_ = Sp{};
     follow_ = true;
@@ -360,9 +521,11 @@ void ChatWindow::Send(const std::wstring& raw) {
     t.born = now;
     const macchat::ModelInfo* m = Model(s);
     t.model = m ? m->name : L"";
+    t.modelKey = m ? m->id + L" " + m->name : L"";
     if (m && !m->efforts.empty()) t.effort = m->efforts[std::min<size_t>(s.effort, m->efforts.size() - 1)];
     if (s.turns.empty()) s.title = Short(text, 42);
     s.turns.push_back(std::move(t));
+    s.updated = NowFileTime();
     follow_ = true;
 
     macchat::Request req;
@@ -408,6 +571,8 @@ void ChatWindow::Send(const std::wstring& raw) {
     caret_ = 0;
     selectAll_ = false;
     inputScroll_ = 0;
+    SaveChat(s); // the question is kept even if MacClone closes before the reply ends
+    SortChats();
     Repaint();
 }
 
@@ -418,6 +583,7 @@ void ChatWindow::StopReply() {
     Session* s = pipe_->session;
     if (s && pipe_->turn < s->turns.size()) Finish(s->turns[pipe_->turn], true, false);
     pipe_.reset();
+    if (s) SaveChat(*s);
     Repaint();
 }
 
@@ -455,12 +621,14 @@ void ChatWindow::Drain() {
         if (!t.streaming) break;
         Apply(*s, t, e);
     }
-    if (!t.streaming) pipe_.reset();
+    if (!t.streaming) {
+        pipe_.reset();
+        SaveChat(*s);
+    }
     Repaint();
 }
 
 void ChatWindow::Apply(Session& s, Turn& t, const Event& e) {
-    (void)s;
     const double now = Gfx::Get().FrameNow();
     auto find = [&](const std::wstring& id) -> Block* {
         for (auto it = t.blocks.rbegin(); it != t.blocks.rend(); ++it)
@@ -561,11 +729,35 @@ void ChatWindow::Apply(Session& s, Turn& t, const Event& e) {
         Finish(t, false, true);
         break;
     }
-    case EventType::Done:
+    case EventType::Compacted: {
+        Block& b = push(Block::Tool);
+        b.title = L"Compacted the chat to make room";
+        b.detail = L"Older messages were summarized so the model can keep going";
+        b.running = false;
+        b.end = now;
+        s.compacted = true;
+        break;
+    }
+    case EventType::Done: {
         t.inTok = e.inputTokens;
         t.outTok = e.outputTokens;
+        if (e.contextTokens > 0) {
+            // A big drop after the chat was well over half full means the backend compacted it,
+            // even when it didn't say so.
+            const macchat::ModelInfo* m = Model(s);
+            const int window = m ? m->contextWindow : 0;
+            if (window > 0 && s.ctxUsed > window / 2 && e.contextTokens < s.ctxUsed * 6 / 10 && !s.compacted) {
+                Block& b = push(Block::Tool);
+                b.title = L"Compacted the chat to make room";
+                b.running = false;
+                b.end = now;
+                s.compacted = true;
+            }
+            s.ctxUsed = e.contextTokens;
+        }
         Finish(t, false, false);
         break;
+    }
     }
 }
 
@@ -627,6 +819,7 @@ void ChatWindow::OpenModelMenu() {
             Session& s = Cur();
             s.model = static_cast<int>(i);
             s.effort = models_[i].defaultEffort;
+            if (!s.turns.empty()) SaveChat(s);
             Repaint();
         }, models_[i].provider);
         it.checked = static_cast<int>(i) == Cur().model;
@@ -658,6 +851,7 @@ void ChatWindow::TestReplay(const std::wstring& prompt, int events, bool expand)
     t.started = t.born = Gfx::Get().FrameNow() - 14;
     const macchat::ModelInfo* m = Model(s);
     t.model = m ? m->name : L"";
+    t.modelKey = m ? m->id + L" " + m->name : L"";
     s.title = Short(prompt, 42);
     s.turns.push_back(std::move(t));
     macchat::Request req;
@@ -704,6 +898,395 @@ ChatWindow::Stats ChatWindow::LastReplyStats() const {
     st.streaming = t.streaming;
     st.done = !t.streaming && !t.stopped && !t.failed;
     return st;
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// The chat list: saving, ordering, pinning, renaming
+
+void ChatWindow::SaveChat(Session& s) {
+    if (storeDir_.empty() || s.turns.empty()) return;
+    CreateDirectoryW(storeDir_.c_str(), nullptr);
+    const macchat::ModelInfo* m = Model(s);
+    std::wstring o = L"MacChat 1\n";
+    o += L"chat\t" + Esc(s.id) + L"\t" + (s.pinned ? L"1" : L"0") + L"\t" + std::to_wstring(s.updated) + L"\t" +
+         Esc(m ? m->id : L"") + L"\t" + std::to_wstring(s.effort) + L"\t" + Esc(demo_ ? L"" : macchat::BackendSession(s.id)) + L"\t" +
+         std::to_wstring(s.ctxUsed) + L"\t" + (s.compacted ? L"1" : L"0") + L"\n";
+    o += L"title\t" + Esc(s.title) + L"\n";
+    for (const Turn& t : s.turns) {
+        const bool cut = t.streaming; // saved mid-reply: comes back as stopped
+        wchar_t took[32];
+        swprintf(took, 32, L"%.1f", std::max(0.0, (t.streaming ? Gfx::Get().FrameNow() : t.finished) - t.started));
+        o += L"turn\t" + std::to_wstring(t.inTok) + L"\t" + std::to_wstring(t.outTok) + L"\t" + ((t.stopped || cut) ? L"1" : L"0") + L"\t" +
+             (t.failed ? L"1" : L"0") + L"\t" + Esc(t.model) + L"\t" + Esc(t.effort) + L"\t" + took + L"\t" + Esc(t.modelKey) + L"\n";
+        o += L"user\t" + Esc(t.user) + L"\n";
+        for (const Block& b : t.blocks) {
+            swprintf(took, 32, L"%.1f", std::max(0.0, b.end - b.start));
+            o += L"block\t" + std::to_wstring(static_cast<int>(b.kind)) + L"\t" + std::to_wstring(static_cast<int>(b.tool)) + L"\t" +
+                 (b.ok ? L"1" : L"0") + L"\t" + std::to_wstring(b.added) + L"\t" + std::to_wstring(b.removed) + L"\t" + took + L"\n";
+            if (!b.title.empty()) o += L"f\ttitle\t" + Esc(b.title) + L"\n";
+            if (!b.detail.empty()) o += L"f\tdetail\t" + Esc(b.detail) + L"\n";
+            if (!b.body.empty()) o += L"f\tbody\t" + Esc(b.body) + L"\n";
+            if (!b.result.empty()) o += L"f\tresult\t" + Esc(b.result) + L"\n";
+            size_t n = 0;
+            for (const auto& d : b.diff) {
+                if (++n > 600) break;
+                o += L"diff\t" + std::wstring(1, d.kind == L'\t' ? L' ' : d.kind) + L"\t" + Esc(d.text) + L"\n";
+            }
+            for (const auto& td : b.todos) o += L"todo\t" + std::to_wstring(td.state) + L"\t" + Esc(td.text) + L"\n";
+        }
+    }
+    const std::string bytes = mc::WideToUtf8(o);
+    const std::wstring path = storeDir_ + L"\\" + s.id + L".chat", tmp = path + L".tmp";
+    HANDLE f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return;
+    DWORD wrote = 0;
+    const bool ok = WriteFile(f, bytes.data(), static_cast<DWORD>(bytes.size()), &wrote, nullptr) && wrote == bytes.size();
+    CloseHandle(f);
+    if (ok && MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) s.saved = true;
+    else DeleteFileW(tmp.c_str());
+}
+
+void ChatWindow::ForgetChat(const Session& s) {
+    if (storeDir_.empty()) return;
+    DeleteFileW((storeDir_ + L"\\" + s.id + L".chat").c_str());
+    if (!demo_) macchat::SetBackendSession(s.id, L"");
+}
+
+void ChatWindow::LoadChats() {
+    if (storeDir_.empty()) return;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((storeDir_ + L"\\*.chat").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    const double old = Gfx::Get().FrameNow() - 1000; // long ago: nothing animates in
+    int loaded = 0;
+    do {
+        const std::wstring path = storeDir_ + L"\\" + fd.cFileName;
+        HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (f == INVALID_HANDLE_VALUE) continue;
+        std::string bytes;
+        LARGE_INTEGER size{};
+        if (GetFileSizeEx(f, &size) && size.QuadPart > 0 && size.QuadPart < 64ll * 1024 * 1024) {
+            bytes.resize(static_cast<size_t>(size.QuadPart));
+            DWORD got = 0;
+            if (!ReadFile(f, &bytes[0], static_cast<DWORD>(bytes.size()), &got, nullptr)) got = 0;
+            bytes.resize(got);
+        }
+        CloseHandle(f);
+        const std::wstring text = mc::Utf8ToWide(bytes);
+        if (text.rfind(L"MacChat 1\n", 0) != 0) continue;
+        auto s = std::make_unique<Session>();
+        std::wstring backend;
+        Turn* t = nullptr;
+        Block* b = nullptr;
+        size_t i = 0;
+        while (i < text.size()) {
+            size_t j = text.find(L'\n', i);
+            if (j == std::wstring::npos) j = text.size();
+            const std::vector<std::wstring> v = Fields(text.substr(i, j - i));
+            i = j + 1;
+            const std::wstring& k = v[0];
+            if (k == L"chat" && v.size() >= 9) {
+                s->id = v[1];
+                s->pinned = v[2] == L"1";
+                s->updated = wcstoull(v[3].c_str(), nullptr, 10);
+                s->model = std::min<int>(1, static_cast<int>(models_.size()) - 1);
+                for (size_t mi = 0; mi < models_.size(); ++mi)
+                    if (models_[mi].id == v[4]) s->model = static_cast<int>(mi);
+                s->effort = ToInt(v[5]);
+                backend = v[6];
+                s->ctxUsed = ToInt(v[7]);
+                s->compacted = v[8] == L"1";
+            } else if (k == L"title" && v.size() >= 2) {
+                s->title = v[1];
+            } else if (k == L"turn" && v.size() >= 8) {
+                s->turns.emplace_back();
+                t = &s->turns.back();
+                b = nullptr;
+                t->inTok = ToInt(v[1]);
+                t->outTok = ToInt(v[2]);
+                t->stopped = v[3] == L"1";
+                t->failed = v[4] == L"1";
+                t->model = v[5];
+                t->effort = v[6];
+                t->born = t->started = old;
+                t->finished = old + ToNum(v[7]);
+                if (v.size() >= 9) t->modelKey = v[8];
+            } else if (k == L"user" && t && v.size() >= 2) {
+                t->user = v[1];
+            } else if (k == L"block" && t && v.size() >= 7) {
+                t->blocks.emplace_back();
+                b = &t->blocks.back();
+                b->kind = static_cast<Block::Kind>(mc::Clamp(static_cast<float>(ToInt(v[1])), 0, 5));
+                b->tool = static_cast<ToolKind>(mc::Clamp(static_cast<float>(ToInt(v[2])), 0, 6));
+                b->ok = v[3] == L"1";
+                b->added = ToInt(v[4]);
+                b->removed = ToInt(v[5]);
+                b->running = false;
+                b->born = b->start = old;
+                b->end = old + ToNum(v[6]);
+            } else if (k == L"f" && b && v.size() >= 3) {
+                if (v[1] == L"title") b->title = v[2];
+                else if (v[1] == L"detail") b->detail = v[2];
+                else if (v[1] == L"body") b->body = v[2];
+                else if (v[1] == L"result") b->result = v[2];
+            } else if (k == L"diff" && b && v.size() >= 3) {
+                b->diff.push_back(macchat::DiffLine{v[1].empty() ? L' ' : v[1][0], v[2]});
+            } else if (k == L"todo" && b && v.size() >= 3) {
+                b->todos.push_back(macchat::TodoItem{v[2], ToInt(v[1])});
+            }
+        }
+        if (s->id.empty() || s->turns.empty()) continue;
+        for (Turn& tt : s->turns) {
+            int activity = 0;
+            for (Block& bb : tt.blocks) {
+                bb.shown = static_cast<float>(bb.body.size());
+                bb.open = bb.kind == Block::Todos;
+                activity += IsActivity(bb) ? 1 : 0;
+            }
+            tt.activityOpen = activity == 0 || tt.failed;
+        }
+        if (s->title.empty()) s->title = Short(s->turns.front().user, 42);
+        if (s->effort < 0) s->effort = 0;
+        s->born = old;
+        s->saved = true;
+        FILETIME u{static_cast<DWORD>(s->updated), static_cast<DWORD>(s->updated >> 32)};
+        FileTimeToSystemTime(&u, &s->when);
+        if (!backend.empty() && !demo_) macchat::SetBackendSession(s->id, backend);
+        sessions_.push_back(std::move(s));
+        ++loaded;
+    } while (FindNextFileW(h, &fd) && loaded < 2000);
+    FindClose(h);
+    cur_ = 0;
+    SortChats();
+    if (loaded) mc::Log(L"MacChat: %d chats loaded", loaded);
+}
+
+void ChatWindow::SortChats() {
+    if (sessions_.empty()) return;
+    const Session* keep = sessions_[std::min(cur_, sessions_.size() - 1)].get();
+    const Session* renamed = renaming_ >= 0 && renaming_ < static_cast<int>(sessions_.size()) ? sessions_[renaming_].get() : nullptr;
+    std::stable_sort(sessions_.begin(), sessions_.end(), [](const std::unique_ptr<Session>& a, const std::unique_ptr<Session>& b) {
+        if (a->pinned != b->pinned) return a->pinned;
+        return a->updated > b->updated;
+    });
+    for (size_t i = 0; i < sessions_.size(); ++i) {
+        if (sessions_[i].get() == keep) cur_ = i;
+        if (sessions_[i].get() == renamed) renaming_ = static_cast<int>(i);
+    }
+}
+
+void ChatWindow::DeleteChat(size_t i) {
+    if (i >= sessions_.size()) return;
+    if (pipe_ && pipe_->session == sessions_[i].get()) StopReply();
+    if (renaming_ >= 0) EndRename(false);
+    ForgetChat(*sessions_[i]);
+    sessions_.erase(sessions_.begin() + static_cast<long>(i));
+    if (sessions_.empty()) {
+        cur_ = 0;
+        NewChat();
+    } else if (cur_ >= sessions_.size() || cur_ == i) {
+        cur_ = std::min(i, sessions_.size() - 1);
+        follow_ = true;
+        scroll_ = scrollTarget_ = 1e6f;
+        scrollS_ = Sp{};
+    } else if (cur_ > i) {
+        --cur_;
+    }
+    Repaint();
+}
+
+void ChatWindow::OpenChatMenu(size_t i) {
+    if (i >= sessions_.size()) return;
+    const Session* who = sessions_[i].get();
+    auto index = [this, who]() -> int {
+        for (size_t k = 0; k < sessions_.size(); ++k)
+            if (sessions_[k].get() == who) return static_cast<int>(k);
+        return -1;
+    };
+    std::vector<MenuItem> items;
+    items.push_back(MenuItem::Act(L"Rename", [this, index] {
+        const int k = index();
+        if (k >= 0) StartRename(static_cast<size_t>(k));
+    }));
+    items.push_back(MenuItem::Act(who->pinned ? L"Unpin" : L"Pin", [this, index] {
+        const int k = index();
+        if (k < 0) return;
+        Session& s = *sessions_[k];
+        s.pinned = !s.pinned;
+        SaveChat(s);
+        SortChats();
+        Repaint();
+    }));
+    items.push_back(MenuItem::Act(L"Copy Chat Text", [this, index] {
+        const int k = index();
+        if (k < 0) return;
+        const Session& s = *sessions_[k];
+        std::wstring all = s.title + L"\n\n";
+        for (const Turn& t : s.turns) all += L"You: " + t.user + L"\n\nMacChat: " + CopyableText(t) + L"\n\n";
+        CopyText(all);
+    }));
+    items.push_back(MenuItem::Sep());
+    items.push_back(MenuItem::Act(L"Delete Chat", [this, index] {
+        const int k = index();
+        if (k >= 0) DeleteChat(static_cast<size_t>(k));
+    }));
+    POINT at;
+    GetCursorPos(&at);
+    App::Get().Menu().Open(std::move(items), at, false, 180);
+}
+
+void ChatWindow::StartRename(size_t i) {
+    if (i >= sessions_.size()) return;
+    if (renaming_ >= 0) EndRename(true);
+    renaming_ = static_cast<int>(i);
+    renameText_ = sessions_[i]->title;
+    renameAll_ = true;
+    SetForegroundWindow(hwnd_);
+    ResetCaret();
+    Repaint();
+}
+
+void ChatWindow::EndRename(bool keep) {
+    if (renaming_ < 0) return;
+    const size_t i = static_cast<size_t>(renaming_);
+    renaming_ = -1;
+    if (keep && i < sessions_.size()) {
+        std::wstring t = Short(renameText_, 80);
+        while (!t.empty() && t.back() == L' ') t.pop_back();
+        if (!t.empty() && t != sessions_[i]->title) {
+            sessions_[i]->title = t;
+            SaveChat(*sessions_[i]);
+        }
+    }
+    renameText_.clear();
+    Repaint();
+}
+
+bool ChatWindow::RenameKey(WPARAM vk) {
+    const bool ctrl = GetKeyState(VK_CONTROL) < 0;
+    switch (vk) {
+    case VK_RETURN: EndRename(true); return true;
+    case VK_ESCAPE: EndRename(false); return true;
+    case VK_BACK:
+        if (renameAll_ || ctrl) renameText_.clear();
+        else if (!renameText_.empty()) renameText_.pop_back();
+        renameAll_ = false;
+        break;
+    case VK_DELETE:
+        if (renameAll_) renameText_.clear();
+        renameAll_ = false;
+        break;
+    case 'A':
+        if (ctrl) renameAll_ = !renameText_.empty();
+        break;
+    case 'V':
+        if (ctrl && OpenClipboard(hwnd_)) {
+            std::wstring add;
+            if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) {
+                if (const wchar_t* p = static_cast<const wchar_t*>(GlobalLock(h))) {
+                    for (; *p && add.size() < 200; ++p) add += (*p == L'\r' || *p == L'\n' || *p == L'\t') ? L' ' : *p;
+                    GlobalUnlock(h);
+                }
+            }
+            CloseClipboard();
+            if (renameAll_) renameText_.clear();
+            renameAll_ = false;
+            renameText_ += add;
+        }
+        break;
+    default: return GetKeyState(VK_MENU) >= 0; // other keys stay out of the message box while naming (Alt+F4 still works)
+    }
+    ResetCaret();
+    Repaint();
+    return true;
+}
+
+std::wstring ChatWindow::TestSaveLoad(const std::wstring& dir) {
+    if (sessions_.empty() || Cur().turns.empty()) return L"no chat to save";
+    const std::wstring was = storeDir_;
+    storeDir_ = dir;
+    Session& s = Cur();
+    s.title = L"Tab\there, new\nline \\ and ünïcode ✓";
+    s.pinned = true;
+    s.ctxUsed = 4321;
+    SaveChat(s);
+    std::vector<std::unique_ptr<Session>> keep;
+    keep.swap(sessions_);
+    const size_t keepCur = cur_;
+    LoadChats();
+    std::wstring why;
+    const Session* back = nullptr;
+    for (const auto& x : sessions_)
+        if (x->id == s.id) back = x.get();
+    if (!back) why = L"saved chat not found";
+    else if (back->title != s.title) why = L"title differs";
+    else if (!back->pinned || back->ctxUsed != 4321) why = L"pin or context differs";
+    else if (back->turns.size() != s.turns.size()) why = L"turn count differs";
+    else {
+        for (size_t i = 0; i < s.turns.size() && why.empty(); ++i) {
+            const Turn &a = s.turns[i], &b = back->turns[i];
+            if (a.user != b.user || a.blocks.size() != b.blocks.size() || a.modelKey != b.modelKey) why = L"turn " + std::to_wstring(i) + L" differs";
+            for (size_t k = 0; k < a.blocks.size() && why.empty(); ++k) {
+                const Block &x = a.blocks[k], &y = b.blocks[k];
+                if (x.kind != y.kind || x.body != y.body || x.title != y.title || x.detail != y.detail || x.diff.size() != y.diff.size() ||
+                    x.todos.size() != y.todos.size())
+                    why = L"block " + std::to_wstring(k) + L" of turn " + std::to_wstring(i) + L" differs";
+            }
+        }
+    }
+    ForgetChat(s);
+    sessions_.swap(keep);
+    cur_ = keepCur;
+    s.pinned = false;
+    s.ctxUsed = 0;
+    storeDir_ = was;
+    RemoveDirectoryW(dir.c_str());
+    return why;
+}
+
+bool ChatWindow::TestRename(const std::wstring& name) {
+    if (sessions_.empty()) return false;
+    StartRename(cur_);
+    OnChar(L'x'); // replaces the selected old name
+    RenameKey(VK_BACK);
+    for (wchar_t c : name) OnChar(c);
+    RenameKey(VK_RETURN);
+    return renaming_ < 0 && Cur().title == name;
+}
+
+void ChatWindow::TestFillList() {
+    struct Fake {
+        const wchar_t* title;
+        int model, daysAgo;
+        bool pinned;
+    };
+    const Fake fakes[] = {{L"Rounded corners on every window", 0, 0, true}, {L"Weekly grocery list", 1, 3, true},
+                          {L"Explain dock magnification", 1, 0, false},   {L"Rename photos by date", 2, 1, false},
+                          {L"Bali trip, three relaxed days", 0, 5, false}, {L"Fix the build on CI", 2, 20, false}};
+    const uint64_t now = NowFileTime();
+    for (const Fake& f : fakes) {
+        auto s = std::make_unique<Session>();
+        s->id = L"test-" + std::to_wstring(++chatCounter_);
+        s->title = f.title;
+        s->pinned = f.pinned;
+        s->model = std::min<int>(f.model, static_cast<int>(models_.size()) - 1);
+        s->updated = now - static_cast<uint64_t>(f.daysAgo) * 864000000000ull - 600000000ull * chatCounter_;
+        Turn t;
+        t.user = f.title;
+        t.model = models_[s->model].name;
+        t.modelKey = models_[s->model].id + L" " + models_[s->model].name;
+        Block b;
+        b.kind = Block::Text;
+        b.body = L"Sure.";
+        b.running = false;
+        b.shown = 5;
+        t.blocks.push_back(b);
+        s->turns.push_back(std::move(t));
+        sessions_.push_back(std::move(s));
+    }
+    SortChats();
+    Repaint();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -757,6 +1340,7 @@ void ChatWindow::DeleteFwd() {
 }
 
 bool ChatWindow::OnKey(WPARAM vk) {
+    if (renaming_ >= 0) return RenameKey(vk);
     const bool ctrl = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0;
     switch (vk) {
     case VK_RETURN:
@@ -838,11 +1422,25 @@ bool ChatWindow::OnKey(WPARAM vk) {
 void ChatWindow::OnChar(wchar_t c) {
     if (c < 32 || c == 127) return; // Enter, Backspace and Ctrl keys are handled in OnKey
     if (GetKeyState(VK_CONTROL) < 0 && GetKeyState(VK_MENU) >= 0) return;
+    if (renaming_ >= 0) {
+        if (renameAll_) renameText_.clear();
+        renameAll_ = false;
+        if (renameText_.size() < 120) renameText_ += c;
+        ResetCaret();
+        Repaint();
+        return;
+    }
     Insert(std::wstring(1, c));
     Repaint();
 }
 
 void ChatWindow::OnWheel(float notches) {
+    if (MouseX() < kShadow + kSide) {
+        // Over the chat list: scroll the list.
+        sideScrollTarget_ = mc::Clamp(sideScrollTarget_ - notches * 68, 0, std::max(0.0f, sideContentH_ - sideViewH_));
+        Repaint();
+        return;
+    }
     const float maxScroll = std::max(0.0f, contentH_ - viewH_);
     scrollTarget_ = mc::Clamp(scrollTarget_ - notches * 96, 0, maxScroll);
     follow_ = scrollTarget_ >= maxScroll - 4;
@@ -851,7 +1449,12 @@ void ChatWindow::OnWheel(float notches) {
 }
 
 void ChatWindow::OnClick(int id) {
-    if (id == kIdClose) {
+    // A click anywhere but the name being edited keeps the new name.
+    if (renaming_ >= 0 && id != kIdRename) EndRename(true);
+    if (id == kIdRename) {
+        renameAll_ = false;
+        ResetCaret();
+    } else if (id == kIdClose) {
         Close();
     } else if (id == kIdMin) {
         ShowWindow(hwnd_, SW_MINIMIZE);
@@ -876,6 +1479,8 @@ void ChatWindow::OnClick(int id) {
         ResetCaret();
     } else if (id >= kIdEffort0 && id < kIdEffort0 + 10) {
         Cur().effort = id - kIdEffort0;
+    } else if (id >= kIdChatMenu0 && id < kIdChatMenu0 + 2000) {
+        OpenChatMenu(static_cast<size_t>(id - kIdChatMenu0));
     } else if (id >= kIdSession0 && id < kIdChip0) {
         const size_t i = static_cast<size_t>(id - kIdSession0);
         if (i < sessions_.size() && i != cur_) {
@@ -907,27 +1512,9 @@ void ChatWindow::OnClick(int id) {
 }
 
 void ChatWindow::OnRightClick(int id) {
+    if (id >= kIdChatMenu0 && id < kIdChatMenu0 + 2000) id = id - kIdChatMenu0 + kIdSession0;
     if (id < kIdSession0 || id >= kIdChip0) return;
-    const size_t i = static_cast<size_t>(id - kIdSession0);
-    if (i >= sessions_.size()) return;
-    std::vector<MenuItem> items;
-    items.push_back(MenuItem::Act(L"Delete Chat", [this, i] {
-        if (i >= sessions_.size()) return;
-        if (pipe_ && pipe_->session == sessions_[i].get()) StopReply();
-        sessions_.erase(sessions_.begin() + static_cast<long>(i));
-        if (sessions_.empty()) {
-            cur_ = 0;
-            NewChat();
-        } else if (cur_ >= sessions_.size() || cur_ == i) {
-            cur_ = std::min(i, sessions_.size() - 1);
-        } else if (cur_ > i) {
-            --cur_;
-        }
-        Repaint();
-    }));
-    POINT at;
-    GetCursorPos(&at);
-    App::Get().Menu().Open(std::move(items), at, false, 160);
+    OpenChatMenu(static_cast<size_t>(id - kIdSession0));
 }
 
 bool ChatWindow::ExtraAnimating() {
@@ -971,6 +1558,7 @@ LRESULT ChatWindow::HandleMore(UINT m, WPARAM w, LPARAM l) {
         break;
     case WM_ACTIVATE:
         if (LOWORD(w) != WA_INACTIVE) ResetCaret();
+        else if (renaming_ >= 0) EndRename(true);
         Repaint();
         break;
     case WM_MOVE: {
@@ -1215,29 +1803,104 @@ void ChatWindow::DrawSidebar(ID2D1DeviceContext* dc, const D2D1_RECT_F& side) {
         Text(dc, L"New Chat", D2D1::RectF(r.left + 36, r.top, r.right - 8, r.bottom), 13.5f, th.text, kLeft, DWRITE_FONT_WEIGHT_MEDIUM);
         Text(dc, L"Ctrl+N", D2D1::RectF(r.left, r.top, r.right - 10, r.bottom), 11.5f, th.text3, kRight);
     }
-    Text(dc, L"Recent", D2D1::RectF(side.left + 20, side.top + 96, side.right, side.top + 116), 11.5f, th.text3, kLeft,
-         DWRITE_FONT_WEIGHT_SEMI_BOLD);
-
-    const float rowH = 34, top = side.top + 120;
-    const float bottomLimit = side.bottom - 70;
-    // The selection glides from chat to chat.
-    static Sp sel;
-    const float sy = Step(sel, top + cur_ * rowH, 26.0f, 0.92f);
-    if (sy + rowH <= bottomLimit) FillRR(dc, D2D1::RectF(side.left + 10, sy, side.right - 10, sy + rowH - 2), 9, Alpha(th.accent, th.dark ? 0.32f : 0.20f));
+    // The chats: pinned first, then by day, newest on top. The list scrolls when it is long.
+    const float listTop = side.top + 92, listBottom = side.bottom - 70;
+    struct Row {
+        int chat = -1; // -1: a section title
+        const wchar_t* head = nullptr;
+    };
+    std::vector<Row> rows;
+    const wchar_t* lastHead = nullptr;
     for (size_t i = 0; i < sessions_.size(); ++i) {
-        const float y = top + i * rowH;
-        if (y + rowH > bottomLimit) break;
-        const D2D1_RECT_F r = D2D1::RectF(side.left + 10, y, side.right - 10, y + rowH - 2);
-        const bool hot = HitArea(kIdSession0 + static_cast<int>(i), r);
-        if (hot && i != cur_) FillRR(dc, r, 9, th.hover);
         const Session& s = *sessions_[i];
+        const wchar_t* head;
+        if (s.pinned) head = L"Pinned";
+        else {
+            const int d = DaysAgo(s.updated);
+            head = d == 0 ? L"Today" : d == 1 ? L"Yesterday" : d < 7 ? L"Previous 7 Days" : d < 30 ? L"Previous 30 Days" : L"Older";
+        }
+        if (head != lastHead) {
+            rows.push_back(Row{-1, head});
+            lastHead = head;
+        }
+        rows.push_back(Row{static_cast<int>(i), nullptr});
+    }
+    const float rowH = 34, headH = 30;
+    float total = 8;
+    for (const Row& r : rows) total += r.chat < 0 ? headH : rowH;
+    sideContentH_ = total;
+    sideViewH_ = listBottom - listTop;
+    sideScrollTarget_ = mc::Clamp(sideScrollTarget_, 0, std::max(0.0f, sideContentH_ - sideViewH_));
+    sideScroll_ = Step(sideScrollS_, sideScrollTarget_, 26.0f);
+
+    dc->PushAxisAlignedClip(D2D1::RectF(side.left, listTop, side.right, listBottom), D2D1_ANTIALIAS_MODE_ALIASED);
+    // Where the selected chat sits, so the highlight can glide to it.
+    float selY = -1, y = 0;
+    for (const Row& r : rows) {
+        if (r.chat == static_cast<int>(cur_)) selY = y;
+        y += r.chat < 0 ? headH : rowH;
+    }
+    if (selY >= 0) {
+        const float sy = Step(sideSelS_, selY, 26.0f, 0.92f) + listTop - sideScroll_;
+        FillRR(dc, D2D1::RectF(side.left + 10, sy, side.right - 10, sy + rowH - 2), 9, Alpha(th.accent, th.dark ? 0.32f : 0.20f));
+    }
+    y = listTop - sideScroll_;
+    for (const Row& row : rows) {
+        if (row.chat < 0) {
+            if (y + headH > listTop && y < listBottom)
+                Text(dc, row.head, D2D1::RectF(side.left + 20, y + 8, side.right - 10, y + headH), 11.5f, th.text3, kLeft,
+                     DWRITE_FONT_WEIGHT_SEMI_BOLD);
+            y += headH;
+            continue;
+        }
+        const size_t i = static_cast<size_t>(row.chat);
+        const D2D1_RECT_F r = D2D1::RectF(side.left + 10, y, side.right - 10, y + rowH - 2);
+        y += rowH;
+        if (r.bottom < listTop || r.top > listBottom) continue;
+        const Session& s = *sessions_[i];
+        const int rowId = kIdSession0 + static_cast<int>(i), menuId = kIdChatMenu0 + static_cast<int>(i);
+        HitArea(rowId, D2D1::RectF(r.left, std::max(r.top, listTop), r.right, std::min(r.bottom, listBottom)));
+        const bool hot = Hover(rowId) || Hover(menuId);
+        if (hot && i != cur_) FillRR(dc, r, 9, th.hover);
         bool live = false;
         for (const Turn& t : s.turns) live = live || t.streaming;
-        const float textRight = r.right - (live ? 26 : 10);
-        Text(dc, s.title, D2D1::RectF(r.left + 12, r.top, textRight, r.bottom), 13.0f, th.text, kLeft,
+        const float cy = (r.top + r.bottom) / 2;
+        const macchat::ModelInfo* m = Model(s);
+        ModelMark(dc, r.left + 19, cy, 8.5f, m ? m->id + L" " + m->name : L"");
+        if (renaming_ == static_cast<int>(i)) {
+            // The name, editable in place.
+            const D2D1_RECT_F f = D2D1::RectF(r.left + 32, r.top + 3, r.right - 4, r.bottom - 3);
+            HitArea(kIdRename, f);
+            FillRR(dc, f, 7, th.dark ? Rgba(30, 30, 34, 0.95f) : Rgba(255, 255, 255, 0.95f));
+            StrokeRR(dc, Inset(f, 0.5f, 0.5f), 7, Alpha(th.accent, 0.9f), 1.5f);
+            const float tw = Measure(renameText_, 13.0f).width;
+            const float room = f.right - f.left - 16;
+            const float shift = std::max(0.0f, tw - room); // keep the end (and the caret) in view
+            dc->PushAxisAlignedClip(Inset(f, 4, 2), D2D1_ANTIALIAS_MODE_ALIASED);
+            if (renameAll_ && !renameText_.empty())
+                FillRR(dc, D2D1::RectF(f.left + 7 - shift, cy - 9, f.left + 9 + tw - shift, cy + 9), 3, Alpha(th.accent, 0.35f));
+            Text(dc, renameText_, D2D1::RectF(f.left + 8 - shift, f.top, f.right + 400, f.bottom), 13.0f, th.text);
+            if (caretOn_ && !renameAll_) FillRR(dc, D2D1::RectF(f.left + 8 + tw - shift, cy - 8, f.left + 9.6f + tw - shift, cy + 8), 0.8f, th.accent);
+            dc->PopAxisAlignedClip();
+            continue;
+        }
+        const bool showMenu = !live && (hot || i == cur_);
+        const float textRight = r.right - (live ? 26 : showMenu ? 30 : 10);
+        Text(dc, s.title, D2D1::RectF(r.left + 34, r.top, textRight, r.bottom), 13.0f, th.text, kLeft,
              i == cur_ ? DWRITE_FONT_WEIGHT_MEDIUM : DWRITE_FONT_WEIGHT_NORMAL);
-        if (live) Spinner(dc, r.right - 14, (r.top + r.bottom) / 2, 5, th.text2);
+        if (live) Spinner(dc, r.right - 14, cy, 5, th.text2);
+        else if (showMenu) {
+            // "…": rename, pin, delete.
+            const D2D1_RECT_F mb = D2D1::RectF(r.right - 28, cy - 11, r.right - 4, cy + 11);
+            const bool mhot = HitArea(menuId, mb);
+            if (mhot) FillRR(dc, mb, 7, th.dark ? Rgba(255, 255, 255, 0.12f) : Rgba(0, 0, 0, 0.08f));
+            for (int d = -1; d <= 1; ++d) FillCircle(dc, (mb.left + mb.right) / 2 + d * 4.5f, cy, 1.5f, mhot ? th.text : th.text2);
+        }
     }
+    dc->PopAxisAlignedClip();
+    // A hairline under the New Chat button once the list scrolls under it.
+    if (sideScroll_ > 1)
+        dc->FillRectangle(D2D1::RectF(side.left + 14, listTop, side.right - 14, listTop + 1), Gfx::Get().Brush(Alpha(th.separator, 0.8f)));
 
     // Where replies come from.
     const D2D1_RECT_F card = D2D1::RectF(side.left + 12, side.bottom - 62, side.right - 12, side.bottom - 12);
@@ -1261,8 +1924,29 @@ void ChatWindow::DrawTitle(ID2D1DeviceContext* dc, const D2D1_RECT_F& r) {
         FillRR(dc, pill, 10, Alpha(Rgba(255, 159, 10), th.dark ? 0.22f : 0.18f));
         Text(dc, L"Demo", pill, 11.0f, th.dark ? Rgba(255, 190, 90) : Rgba(178, 100, 0), kCenter, DWRITE_FONT_WEIGHT_SEMI_BOLD);
     }
-    // Model and turn count on the right.
-    if (!s.turns.empty()) {
+    // On the right: how much of the model's context this chat fills, as a ring that fills up.
+    const macchat::ModelInfo* m = Model(s);
+    const int window = m ? m->contextWindow : 0;
+    bool compacting = false;
+    if (!s.turns.empty() && s.turns.back().streaming)
+        for (const Block& b : s.turns.back().blocks) compacting = compacting || (b.kind == Block::Tool && b.title.rfind(L"Compacted", 0) == 0);
+    const float cy = r.top + 4 + (r.bottom - r.top - 4) / 2;
+    if (window > 0 && (s.ctxUsed > 0 || compacting)) {
+        const float frac = mc::Clamp(static_cast<float>(s.ctxUsed) / window, 0, 1);
+        const float shown = Step(ctxS_, frac, 14.0f);
+        const D2D1_COLOR_F col = frac >= 0.9f ? th.danger : frac >= 0.75f ? Rgba(255, 159, 10) : th.accent;
+        const float rx = r.right - 32;
+        ArcStroke(dc, rx, cy, 7, 0, 360, Alpha(th.text3, 0.35f), 2.4f);
+        if (shown > 0.003f) ArcStroke(dc, rx, cy, 7, 90, 90 - 360 * std::max(0.02f, shown), col, 2.4f);
+        std::wstring label;
+        if (compacting) label = L"Compacting…";
+        else {
+            label = Tokens(s.ctxUsed) + L" of " + Tokens(window) + L" context";
+            if (frac >= 0.85f) label = L"Compacts soon · " + label;
+            else if (s.compacted) label = L"Compacted · " + label;
+        }
+        Text(dc, label, D2D1::RectF(r.right - 330, r.top + 4, rx - 14, r.bottom), 12.0f, frac >= 0.85f ? col : th.text3, kRight);
+    } else if (!s.turns.empty()) {
         const std::wstring info = std::to_wstring(s.turns.size()) + (s.turns.size() == 1 ? L" message" : L" messages");
         Text(dc, info, D2D1::RectF(r.right - 220, r.top + 4, r.right - 24, r.bottom), 12.0f, th.text3, kRight);
     }
@@ -1359,9 +2043,7 @@ float ChatWindow::DrawTurn(ID2D1DeviceContext* dc, Turn& t, size_t ti, float y, 
         const float pulse = t.streaming ? 1.0f + 0.08f * static_cast<float>(std::sin(now * 4.2)) : 1.0f;
         const float rr = 11 * pulse;
         if (t.streaming) FillCircle(dc, ax, ay, rr + 4, C(Alpha(th.accent, 0.12f + 0.06f * static_cast<float>(std::sin(now * 4.2)))));
-        auto brush = Gradient(dc, D2D1::Point2F(ax - rr, ay - rr), D2D1::Point2F(ax + rr, ay + rr), C(th.accent), C(Rgba(175, 82, 222)));
-        dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(ax, ay), rr, rr), brush.Get());
-        GSpark(dc, ax, ay, 6.2f * pulse, C(Rgba(255, 255, 255)));
+        ModelMark(dc, ax, ay, rr, t.modelKey); // each family of models has its own mark
         Text(dc, L"MacChat", D2D1::RectF(x + kIndent, ay - 10, x + kIndent + 70, ay + 10), 13.0f, C(th.text), kLeft, DWRITE_FONT_WEIGHT_SEMI_BOLD);
         const float sx = x + kIndent + Measure(L"MacChat", 13.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD).width + 10;
         if (t.streaming) {
