@@ -78,6 +78,8 @@ const UINT_PTR kTimerFocus = 14; // next Focus change (end time or Sleep schedul
 const UINT_PTR kTimerWall = 15;  // next dynamic wallpaper picture
 const UINT_PTR kTimerCal = 16;   // read the calendar links again (every 30 minutes)
 const UINT_PTR kTimerShotReplay = 17; // the held screenshot key goes on (see OnShotKeyHeld)
+const UINT_PTR kTimerWallGlass = 18;  // Wallpaper glass over a live wallpaper app: a fresh still now and then
+const UINT kWallGlassMs = 60 * 1000;
 const double kShotKeyWindow = 25.0; // seconds after a screenshot key in which a new clipboard picture counts
 const UINT kTrimAfterStartMs = 45000, kReleaseSoonAfterLockMs = 20000; // panels let go 15 s after closing
 const UINT kUpdateFirstMs = 30000, kUpdateEveryMs = 6 * 3600 * 1000;
@@ -441,6 +443,7 @@ bool App::Init(const std::wstring& cmd) {
 
     glass::Glass::Get().Start(hwnd_, EffectiveGlass());
     UpdateCaptureVisibility();
+    UpdateWallGlassTimer();
     sys::Start(hwnd_);
     bt::Start(hwnd_);
     privacy::Start(hwnd_);
@@ -776,6 +779,7 @@ void App::ApplyConfig() {
         glass::Glass::Get().Start(hwnd_, EffectiveGlass());
     }
     UpdateCaptureVisibility();
+    UpdateWallGlassTimer();
     ApplyModules();
     if (dock_) {
         dock_->Relayout();
@@ -3510,6 +3514,11 @@ void App::SavePendingShot() {
     if (!game_) thumb_->Present(path, px);
 }
 
+void App::UpdateWallGlassTimer() {
+    if (glass::Glass::Get().WallpaperIsLive()) SetTimer(hwnd_, kTimerWallGlass, kWallGlassMs, nullptr);
+    else KillTimer(hwnd_, kTimerWallGlass);
+}
+
 // Snipping Tool's area picker (or its window) is in front.
 bool App::ScreenshotToolOpen() const {
     HWND fg = GetForegroundWindow();
@@ -3596,7 +3605,10 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
         if (glass::Glass::Get().OnCaptureMessage())
             for (Surface* s : Gfx::Get().Surfaces())
                 if (dynamic_cast<GlassSource*>(s) || s->Visible()) s->Invalidate();
-        if (rawKeys_ && glass::Glass::Get().Mode() != glass::kLive) UpdateCaptureVisibility(); // live fell back
+        if (rawKeys_ && glass::Glass::Get().Mode() != glass::kLive) { // live fell back
+            UpdateCaptureVisibility();
+            UpdateWallGlassTimer();
+        }
         return 0;
     case switcher::kMsgShotKey:
         OnShotKeyHeld();
@@ -3748,6 +3760,14 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
             SnapshotStep();
         } else if (w == kTimerSelfTest) {
             SelfTestStep();
+        } else if (w == kTimerWallGlass) {
+            if (!glass::Glass::Get().WallpaperIsLive()) {
+                KillTimer(hwnd_, kTimerWallGlass);
+            } else if (!game_ && !locked_) {
+                glass::Glass::Get().ReloadWallpaper();
+                for (Surface* s : Gfx::Get().Surfaces())
+                    if (s->Visible()) s->Invalidate();
+            }
         } else if (w == kTimerShotReplay) {
             KillTimer(hwnd_, kTimerShotReplay);
             switcher::ReplayShotKey();
@@ -3826,6 +3846,7 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
         if (w == SPI_SETDESKWALLPAPER) {
             glass::Glass::Get().ReloadWallpaper();
             UpdateWallpaperAccent();
+            UpdateWallGlassTimer();
         }
         return 0;
     case WM_DISPLAYCHANGE:

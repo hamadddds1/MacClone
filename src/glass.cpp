@@ -64,6 +64,99 @@ RECT PrimaryRect() {
 
 D2D1_COLOR_F C(float r, float g, float b, float a) { return D2D1::ColorF(r / 255.0f, g / 255.0f, b / 255.0f, a); }
 
+// The window a live wallpaper app (Wallpaper Engine, Lively and the like) draws into: it sits
+// behind the desktop icons, in a WorkerW (or straight in Progman) that has no icon view.
+HWND LiveWallpaperWindow() {
+    HWND progman = FindWindowW(L"Progman", nullptr);
+    if (!progman) return nullptr;
+    auto isBehindIcons = [](HWND w) {
+        wchar_t c[32] = {};
+        GetClassNameW(w, c, 32);
+        return !wcscmp(c, L"WorkerW") && IsWindowVisible(w) && !FindWindowExW(w, nullptr, L"SHELLDLL_DefView", nullptr);
+    };
+    auto drawn = [](HWND w) -> HWND {
+        for (HWND c = GetWindow(w, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT))
+            if (IsWindowVisible(c)) return c;
+        return nullptr;
+    };
+    // Windows 11 24H2 keeps the WorkerW inside Progman; older Windows makes it a top-level window.
+    for (HWND w = GetWindow(progman, GW_CHILD); w; w = GetWindow(w, GW_HWNDNEXT)) {
+        if (isBehindIcons(w))
+            if (HWND c = drawn(w)) return c;
+        wchar_t cls[32] = {};
+        GetClassNameW(w, cls, 32);
+        if (IsWindowVisible(w) && wcscmp(cls, L"SHELLDLL_DefView") && wcscmp(cls, L"WorkerW")) return w; // put straight in Progman
+    }
+    HWND found = nullptr;
+    EnumWindows([](HWND w, LPARAM out) -> BOOL {
+        wchar_t c[32] = {};
+        GetClassNameW(w, c, 32);
+        if (wcscmp(c, L"WorkerW") || !IsWindowVisible(w) || FindWindowExW(w, nullptr, L"SHELLDLL_DefView", nullptr)) return TRUE;
+        for (HWND ch = GetWindow(w, GW_CHILD); ch; ch = GetWindow(ch, GW_HWNDNEXT))
+            if (IsWindowVisible(ch)) {
+                *reinterpret_cast<HWND*>(out) = ch;
+                return FALSE;
+            }
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&found));
+    return found;
+}
+
+// A still of the live wallpaper under the monitor, at w x h (premultiplied BGRA, opaque).
+// False when there is none, or the copy came out blank (some apps can't be copied).
+bool CaptureLiveWallpaper(const RECT& monitor, UINT w, UINT h, std::vector<uint8_t>& px) {
+    HWND wnd = LiveWallpaperWindow();
+    if (!wnd) return false;
+    RECT wr = {};
+    if (!GetWindowRect(wnd, &wr)) return false;
+    const int ww = wr.right - wr.left, wh = wr.bottom - wr.top;
+    if (ww < 64 || wh < 64 || ww > 16384 || wh > 16384) return false;
+    HDC screen = GetDC(nullptr);
+    HDC full = CreateCompatibleDC(screen);
+    HBITMAP fullBmp = CreateCompatibleBitmap(screen, ww, wh);
+    HGDIOBJ oldFull = SelectObject(full, fullBmp);
+    const bool printed = PrintWindow(wnd, full, 2 /*PW_RENDERFULLCONTENT*/) != FALSE;
+    // Down to w x h, the monitor's part only (a wallpaper window can span every screen).
+    BITMAPINFO bi = {};
+    bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+    bi.bmiHeader.biWidth = static_cast<LONG>(w);
+    bi.bmiHeader.biHeight = -static_cast<LONG>(h);
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    void* bits = nullptr;
+    HDC small = CreateCompatibleDC(screen);
+    HBITMAP smallBmp = CreateDIBSection(small, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    bool ok = false;
+    if (printed && smallBmp && bits) {
+        HGDIOBJ oldSmall = SelectObject(small, smallBmp);
+        SetStretchBltMode(small, HALFTONE);
+        SetBrushOrgEx(small, 0, 0, nullptr);
+        StretchBlt(small, 0, 0, static_cast<int>(w), static_cast<int>(h), full, monitor.left - wr.left, monitor.top - wr.top,
+                   monitor.right - monitor.left, monitor.bottom - monitor.top, SRCCOPY);
+        GdiFlush();
+        const uint8_t* p = static_cast<const uint8_t*>(bits);
+        px.assign(p, p + static_cast<size_t>(w) * h * 4);
+        // Blank (all one color) means the app's picture couldn't be copied.
+        int lo = 255, hi = 0;
+        for (size_t i = 0; i < px.size(); i += 4 * 97) {
+            const int v = (px[i] + px[i + 1] * 2 + px[i + 2]) / 4;
+            lo = std::min(lo, v);
+            hi = std::max(hi, v);
+        }
+        ok = hi - lo > 12;
+        for (size_t i = 3; i < px.size(); i += 4) px[i] = 255;
+        SelectObject(small, oldSmall);
+    }
+    if (smallBmp) DeleteObject(smallBmp);
+    DeleteDC(small);
+    SelectObject(full, oldFull);
+    DeleteObject(fullBmp);
+    DeleteDC(full);
+    ReleaseDC(nullptr, screen);
+    if (!ok) px.clear();
+    return ok;
+}
+
 } // namespace
 
 namespace glass {
@@ -452,9 +545,22 @@ void Glass::ReloadWallpaper() {
 
     wallPx_.clear();
     wallW_ = wallH_ = 0;
-    wchar_t path[MAX_PATH] = {};
-    SystemParametersInfoW(SPI_GETDESKWALLPAPER, MAX_PATH, path, 0);
     ComPtr<ID2D1Bitmap> picture;
+    // A live wallpaper app draws over Windows' own picture: blur what is really on screen.
+    std::vector<uint8_t> live;
+    const bool wasLive = liveWallpaper_;
+    liveWallpaper_ = CaptureLiveWallpaper(monitor_, w, h, live);
+    if (liveWallpaper_) {
+        g.DC()->CreateBitmap(D2D1::SizeU(w, h), live.data(), w * 4,
+                             D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)),
+                             &picture);
+        wallPx_ = std::move(live);
+        wallW_ = static_cast<int>(w);
+        wallH_ = static_cast<int>(h);
+        if (!wasLive) mc::Log(L"Glass: blurring the live wallpaper app's picture");
+    }
+    wchar_t path[MAX_PATH] = {};
+    if (!picture) SystemParametersInfoW(SPI_GETDESKWALLPAPER, MAX_PATH, path, 0);
     if (path[0]) {
         ComPtr<IWICImagingFactory> wic;
         ComPtr<IWICBitmapDecoder> dec;

@@ -163,6 +163,7 @@ public:
     // for a few seconds, with the live glass picture held still meanwhile.
     void OnScreenshotKey();
     void OnShotKeyHeld();
+    void UpdateWallGlassTimer();
     bool ScreenshotToolOpen() const;
     bool VisibleToCapture() const;
     void ShowIntro();

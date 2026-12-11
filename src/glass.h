@@ -60,6 +60,8 @@ public:
     // Called on the UI thread for WM_MC_GLASS. Returns true if the picture changed.
     bool OnCaptureMessage();
     void ReloadWallpaper();
+    // Wallpaper glass shows a still of a live wallpaper app (refreshed now and then by the app).
+    bool WallpaperIsLive() const { return mode_ == kWallpaper && liveWallpaper_; }
     // The desktop or resolution changed: start over.
     void Restart();
     // Back from the lock screen or sleep: live glass that gave up meanwhile starts again, and the
@@ -144,6 +146,7 @@ public:
 private:
 
     ComPtr<ID2D1Bitmap1> cpuBlur_;
+    bool liveWallpaper_ = false;   // the wallpaper picture came from a live wallpaper app's window
     std::vector<uint8_t> wallPx_;  // the scaled wallpaper as loaded (premultiplied BGRA), for the CPU blur
     int wallW_ = 0, wallH_ = 0;
     uint64_t cpuBlurVersion_ = 0, cpuBlurGen_ = 0;
