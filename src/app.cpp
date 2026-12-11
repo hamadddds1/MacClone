@@ -337,11 +337,11 @@ bool App::Init(const std::wstring& cmd) {
     }
 
     if (HasArg(cmd, L"--layered") || HasArg(cmd, L"--snapshot")) Gfx::Get().ForceLayered();
+    UpdateMonitor(); // first: the graphics device prefers the GPU of MacClone's screen
     if (!Gfx::Get().Init()) {
         mc::Log(L"Graphics could not start (Direct3D 11 / DirectComposition)");
         return false;
     }
-    UpdateMonitor();
     UpdateTheme();
     menu_ = std::make_unique<MenuPopup>();
     menu_->Create();
@@ -562,6 +562,13 @@ void App::ApplyModules() {
 
 void App::ApplyConfig() {
     mc::SetIndonesian(cfg_.indonesian);
+    if (hwnd_ && monitor_) {
+        // Settings picked another screen.
+        HMONITOR want = MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+        for (const auto& sc : mc::Screens())
+            if (!cfg_.display.empty() && !lstrcmpiW(sc.device.c_str(), cfg_.display.c_str())) want = sc.handle;
+        if (want != monitor_) ScreenChanged();
+    }
     ui::SetAccent(cfg_.accent);
     ui::SetFontFamily(cfg_.uiFont);
     update::SetFeedOverride(cfg_.updateFeed);
@@ -624,8 +631,46 @@ void App::PeekTray() {
 
 // ---- geometry --------------------------------------------------------------------------------
 
+void App::ScreenChanged() {
+    const HMONITOR before = monitor_;
+    const RECT beforeRect = monRect_;
+    UpdateMonitor();
+    const bool moved = before != monitor_ || !EqualRect(&beforeRect, &monRect_);
+    CloseTransientPanels();
+    if (bar_) bar_->Relayout();
+    if (dock_) dock_->Relayout();
+    if (g_corners) g_corners->Place();
+    if (moved && topSlot_) {
+        // The reserved strips belong to one screen: make them again on the new one.
+        topSlot_->Remove();
+        bottomSlot_->Remove();
+        topSlot_->Create(ABE_TOP);
+        bottomSlot_->Create(ABE_BOTTOM);
+        topSlot_->Listen(true);
+    }
+    UpdateReservedSpace();
+    glass::Glass::Get().Restart();
+    for (Surface* s : Gfx::Get().Surfaces()) s->Invalidate();
+    if (moved) mc::Log(L"MacClone's screen: %ld,%ld %ldx%ld", monRect_.left, monRect_.top, monRect_.right - monRect_.left,
+                       monRect_.bottom - monRect_.top);
+}
+
 void App::UpdateMonitor() {
-    monitor_ = MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    // The screen picked in Settings, while it is plugged in; otherwise the main screen.
+    monitor_ = nullptr;
+    const auto screens = mc::Screens();
+    if (!cfg_.display.empty())
+        for (const auto& sc : screens)
+            if (!lstrcmpiW(sc.device.c_str(), cfg_.display.c_str())) monitor_ = sc.handle;
+    static size_t logged = 0;
+    if (screens.size() != logged) {
+        logged = screens.size();
+        for (const auto& sc : screens)
+            mc::Log(L"Screen %ls: %ldx%ld at %ld,%ld%ls", sc.device.c_str(), sc.rect.right - sc.rect.left, sc.rect.bottom - sc.rect.top,
+                    sc.rect.left, sc.rect.top, sc.primary ? L" (main)" : L"");
+    }
+    if (!monitor_) monitor_ = MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    mc::SetHomeMonitor(monitor_);
     MONITORINFO mi = {sizeof(mi)};
     GetMonitorInfoW(monitor_, &mi);
     monRect_ = mi.rcMonitor;
@@ -1096,6 +1141,18 @@ void App::SelfTestStep() {
             tray::FeedForTest(tray::Pack(NIM_DELETE, me, 7, 0, 0, L""));
             t.Check(hid && back && tray::Items().empty(), L"tray: icons hide, come back and go away when their app says");
             t.Check(!taskbar::IsTaskbarWindow(nullptr) && taskbar::ExplorerTray() != hwnd_, L"tray: MacClone never mistakes itself for the taskbar");
+        }
+        // 15. Screens: a screen picked in Settings that is not plugged in leaves MacClone on the main one.
+        {
+            const std::wstring keep = cfg_.display;
+            cfg_.display = L"\\\\.\\DISPLAY9";
+            ScreenChanged();
+            MONITORINFO mi = {sizeof(mi)};
+            GetMonitorInfoW(MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY), &mi);
+            t.Check(EqualRect(&monRect_, &mi.rcMonitor) && mc::HomeMonitor() == monitor_ && !mc::Screens().empty(),
+                    L"screens: a missing screen falls back to the main one");
+            cfg_.display = keep;
+            ScreenChanged();
         }
         // 13. Bluetooth: device kinds from their class numbers, the Control Center list, and a
         // connect that shows the device card.
@@ -1587,16 +1644,10 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
         if (w == SPI_SETDESKWALLPAPER) glass::Glass::Get().ReloadWallpaper();
         return 0;
     case WM_DISPLAYCHANGE:
-    case WM_DPICHANGED: {
-        UpdateMonitor();
-        if (bar_) bar_->Relayout();
-        if (dock_) dock_->Relayout();
-        if (g_corners) g_corners->Place();
-        UpdateReservedSpace();
-        glass::Glass::Get().Restart();
-        for (Surface* s : Gfx::Get().Surfaces()) s->Invalidate();
+    case WM_DPICHANGED:
+        // A screen was plugged in or out, or its size changed: MacClone moves to (or back to) its screen.
+        ScreenChanged();
         return 0;
-    }
     case WM_QUERYENDSESSION:
         return TRUE;
     case WM_ENDSESSION:

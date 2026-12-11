@@ -139,6 +139,7 @@ void Config::Load() {
     showWifi = ReadBool(path, L"MenuBar", L"ShowWifi", true);
     showVolume = ReadBool(path, L"MenuBar", L"ShowVolume", true);
     showNowPlaying = ReadBool(path, L"MenuBar", L"ShowNowPlaying", true);
+    display = ReadStr(path, L"Look", L"Display", L"");
     trayIcons = ReadBool(path, L"MenuBar", L"TrayIcons", false);
     trayHidden.clear();
     {
@@ -255,6 +256,7 @@ void Config::Save() const {
     WriteBool(path, L"MenuBar", L"ShowWifi", showWifi);
     WriteBool(path, L"MenuBar", L"ShowVolume", showVolume);
     WriteBool(path, L"MenuBar", L"ShowNowPlaying", showNowPlaying);
+    WriteStr(path, L"Look", L"Display", display);
     WriteBool(path, L"MenuBar", L"TrayIcons", trayIcons);
     {
         std::wstring list;

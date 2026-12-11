@@ -64,6 +64,7 @@ struct Config {
     bool showBattery = true;
     bool showWifi = true;
     bool showVolume = true;
+    std::wstring display;        // the screen for the dock and menu bar (\\.\DISPLAY2...); empty: the main one
     bool showNowPlaying = true;  // a music icon while something plays; opens the music popup
     bool trayIcons = false;      // other apps' tray icons in the menu bar (tray.h); experimental
     std::vector<std::wstring> trayHidden; // tray icon keys moved behind the arrow

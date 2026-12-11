@@ -963,6 +963,21 @@ void SettingsWindow::OpenFontMenu() {
 void SettingsWindow::PageDock(ID2D1DeviceContext* dc) {
     Config& c = App::Get().Cfg();
     ToggleRow(dc, kIdW + 0, mc::T(L"Tampilkan dock", L"Show the dock"), L"", c.modDock);
+    {
+        // With more than one screen: which one the dock and menu bar live on.
+        const auto screens = mc::Screens();
+        if (screens.size() > 1) {
+            std::vector<std::wstring> names;
+            int sel = 0;
+            for (size_t i = 0; i < screens.size() && i < 4; ++i) {
+                names.push_back(i == 0 ? mc::T(L"Layar utama", L"Main screen") : mc::T(L"Layar ", L"Screen ") + std::to_wstring(i + 1));
+                if (!c.display.empty() && !lstrcmpiW(screens[i].device.c_str(), c.display.c_str())) sel = static_cast<int>(i);
+            }
+            const int was = sel;
+            ChoiceRow(dc, kIdW + 40, mc::T(L"Tampil di layar", L"Show on"), names, sel);
+            if (sel != was) c.display = sel == 0 ? L"" : screens[static_cast<size_t>(sel)].device;
+        }
+    }
     Heading(dc, mc::T(L"Ukuran", L"Size"));
     SliderRow(dc, kIdW + 10, mc::T(L"Ukuran ikon", L"Icon size"), c.iconSize, 28, 72, L" px");
     ToggleRow(dc, kIdW + 11, mc::T(L"Perbesar saat disorot", L"Magnification"), L"", c.magnify);

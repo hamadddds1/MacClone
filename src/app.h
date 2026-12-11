@@ -132,6 +132,8 @@ private:
     void Shutdown();
     void Loop();
     void UpdateMonitor();
+    // Screens changed, or Settings picked another: move everything to MacClone's screen.
+    void ScreenChanged();
     void UpdateTheme();
     void UpdateGlassInterest();
     int EffectiveGlass() const;

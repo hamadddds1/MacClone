@@ -9,6 +9,40 @@
 namespace mc {
 
 namespace {
+std::atomic<HMONITOR> g_home{nullptr};
+} // namespace
+
+HMONITOR HomeMonitor() {
+    HMONITOR m = g_home;
+    if (m) {
+        MONITORINFO mi = {sizeof(mi)};
+        if (GetMonitorInfoW(m, &mi)) return m;
+    }
+    return MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+}
+
+void SetHomeMonitor(HMONITOR m) { g_home = m; }
+
+std::vector<Screen> Screens() {
+    std::vector<Screen> out;
+    EnumDisplayMonitors(
+        nullptr, nullptr,
+        [](HMONITOR h, HDC, LPRECT, LPARAM lp) -> BOOL {
+            MONITORINFOEXW mi = {};
+            mi.cbSize = sizeof(mi);
+            if (GetMonitorInfoW(h, &mi))
+                reinterpret_cast<std::vector<Screen>*>(lp)->push_back(Screen{mi.szDevice, mi.rcMonitor, (mi.dwFlags & MONITORINFOF_PRIMARY) != 0, h});
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&out));
+    std::stable_sort(out.begin(), out.end(), [](const Screen& a, const Screen& b) {
+        if (a.primary != b.primary) return a.primary;
+        return a.rect.left < b.rect.left;
+    });
+    return out;
+}
+
+namespace {
 std::atomic<bool> g_indonesian{false};
 std::atomic<bool> g_noDisk{false};
 }

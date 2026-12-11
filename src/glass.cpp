@@ -58,7 +58,7 @@ bool Intersects(const RECT& a, const RECT& b) {
 RECT PrimaryRect() {
     MONITORINFO mi = {};
     mi.cbSize = sizeof(mi);
-    GetMonitorInfoW(MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY), &mi);
+    GetMonitorInfoW(mc::HomeMonitor(), &mi);
     return mi.rcMonitor;
 }
 
@@ -256,7 +256,7 @@ void Glass::CaptureThread() {
         PostMessageW(notify_, WM_MC_GLASS, 0, 0);
         return;
     }
-    HMONITOR primary = MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    HMONITOR primary = mc::HomeMonitor(); // the screen MacClone lives on
     ComPtr<IDXGIAdapter1> adapter;
     ComPtr<IDXGIOutput1> output;
     for (UINT i = 0; !output; ++i) {

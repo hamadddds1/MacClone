@@ -70,6 +70,20 @@ enum : WPARAM {
 
 namespace mc {
 
+// The screen MacClone lives on (the dock, the menu bar, the glass): the main screen unless
+// Settings picks another. Set by the app; read from any thread.
+HMONITOR HomeMonitor();
+void SetHomeMonitor(HMONITOR m);
+// Every screen: its device name (\\.\DISPLAY1...), whole area and whether it is the main one,
+// main screen first, then left to right.
+struct Screen {
+    std::wstring device;
+    RECT rect;
+    bool primary;
+    HMONITOR handle;
+};
+std::vector<Screen> Screens();
+
 inline double Now() {
     static LARGE_INTEGER freq = [] {
         LARGE_INTEGER f;

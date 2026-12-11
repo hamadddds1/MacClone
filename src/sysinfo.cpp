@@ -293,7 +293,7 @@ bool WmiBrightness(float* get, float set) {
 }
 
 bool DdcBrightness(float* get, float set) {
-    HMONITOR mon = MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    HMONITOR mon = mc::HomeMonitor();
     DWORD count = 0;
     if (!GetNumberOfPhysicalMonitorsFromHMONITOR(mon, &count) || !count) return false;
     std::vector<PHYSICAL_MONITOR> pm(count);

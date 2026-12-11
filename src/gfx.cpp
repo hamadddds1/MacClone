@@ -45,7 +45,7 @@ bool Gfx::CreateDevice() {
     if (FAILED(hr)) return Fail(L"DXGI factory", hr);
 
     // Prefer the GPU that drives the main screen, so the live glass capture can share textures with it.
-    HMONITOR primary = MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    HMONITOR primary = mc::HomeMonitor(); // the screen MacClone lives on
     for (UINT i = 0;; ++i) {
         ComPtr<IDXGIAdapter1> a;
         if (dxgiFactory_->EnumAdapters1(i, &a) == DXGI_ERROR_NOT_FOUND) break;
@@ -214,7 +214,7 @@ void Gfx::ClockThread() {
     {
         ComPtr<IDXGIFactory1> f;
         if (SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(f.GetAddressOf())))) {
-            HMONITOR primary = MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+            HMONITOR primary = mc::HomeMonitor(); // the screen MacClone lives on
             for (UINT i = 0; !output; ++i) {
                 ComPtr<IDXGIAdapter1> a;
                 if (f->EnumAdapters1(i, &a) == DXGI_ERROR_NOT_FOUND) break;
