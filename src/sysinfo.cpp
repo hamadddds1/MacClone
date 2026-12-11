@@ -624,3 +624,210 @@ void OpenSettingsPage(const wchar_t* uri) {
 }
 
 } // namespace sys
+
+// ---------------------------------------------------------------------------------------------
+// Sound outputs, Night Light, battery saver, airplane mode
+
+namespace sys {
+
+namespace {
+
+const PROPERTYKEY kOutName = {{0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 14};
+
+// Windows' own switch for the default sound device. It has no public header, but its layout has
+// been the same since Windows 7, and the Settings app, EarTrumpet and SoundSwitch all use it.
+struct IPolicyConfig : public IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE GetMixFormat(PCWSTR, void**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetDeviceFormat(PCWSTR, INT, void**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE ResetDeviceFormat(PCWSTR) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetDeviceFormat(PCWSTR, void*, void*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetProcessingPeriod(PCWSTR, INT, LONGLONG*, LONGLONG*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetProcessingPeriod(PCWSTR, LONGLONG*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetShareMode(PCWSTR, void*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetShareMode(PCWSTR, void*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetPropertyValue(PCWSTR, const PROPERTYKEY&, PROPVARIANT*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetPropertyValue(PCWSTR, const PROPERTYKEY&, PROPVARIANT*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetDefaultEndpoint(PCWSTR, ERole) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetEndpointVisibility(PCWSTR, INT) = 0;
+};
+const IID kPolicyConfigIid = {0xf8679f50, 0x850a, 0x41cf, {0x9c, 0x72, 0x43, 0x0f, 0x29, 0x02, 0x90, 0xc8}};
+const CLSID kPolicyConfigClient = {0x870af99c, 0x171d, 0x4f9e, {0xaf, 0x0d, 0xe6, 0x3d, 0xf4, 0x0c, 0x2b, 0xc9}};
+
+// Windows' radio manager, the switch behind Airplane mode in Quick Settings (no public header).
+struct IRadioManager : public IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE IsRMSupported(DWORD*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetUIRadioInstances(IUnknown**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetSystemRadioState(int* enabled, int* unused, int* reason) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetSystemRadioState(int enabled) = 0;
+    virtual HRESULT STDMETHODCALLTYPE Refresh() = 0;
+    virtual HRESULT STDMETHODCALLTYPE OnHardwareSliderChange(int, int) = 0;
+};
+const IID kRadioManagerIid = {0xdb3afbfb, 0x08e6, 0x46c6, {0xaa, 0x70, 0xbf, 0x9a, 0x34, 0xc3, 0x0a, 0xb7}};
+const CLSID kRadioManager = {0x581333f6, 0x28db, 0x41be, {0xbc, 0x7a, 0xff, 0x20, 0x1f, 0x12, 0xf3, 0xf6}};
+
+bool g_testOuts = false;
+std::vector<AudioOut> g_testOutList;
+
+const wchar_t kNightLightKey[] =
+    L"Software\\Microsoft\\Windows\\CurrentVersion\\CloudStore\\Store\\DefaultAccount\\Current\\"
+    L"default$windows.data.bluelightreduction.bluelightreductionstate\\"
+    L"windows.data.bluelightreduction.bluelightreductionstate";
+
+bool ReadNightLight(std::vector<unsigned char>& data) {
+    DWORD size = 0;
+    if (RegGetValueW(HKEY_CURRENT_USER, kNightLightKey, L"Data", RRF_RT_REG_BINARY, nullptr, nullptr, &size) != ERROR_SUCCESS ||
+        size == 0 || size > 4096)
+        return false;
+    data.resize(size);
+    if (RegGetValueW(HKEY_CURRENT_USER, kNightLightKey, L"Data", RRF_RT_REG_BINARY, nullptr, data.data(), &size) != ERROR_SUCCESS)
+        return false;
+    data.resize(size);
+    return true;
+}
+
+} // namespace
+
+std::vector<AudioOut> AudioOutputs() {
+    if (g_testOuts) return g_testOutList;
+    std::vector<AudioOut> out;
+    ComPtr<IMMDeviceEnumerator> en;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en)))) return out;
+    std::wstring defId;
+    {
+        ComPtr<IMMDevice> def;
+        LPWSTR id = nullptr;
+        if (SUCCEEDED(en->GetDefaultAudioEndpoint(eRender, eMultimedia, &def)) && SUCCEEDED(def->GetId(&id)) && id) {
+            defId = id;
+            CoTaskMemFree(id);
+        }
+    }
+    ComPtr<IMMDeviceCollection> all;
+    if (FAILED(en->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &all))) return out;
+    UINT n = 0;
+    all->GetCount(&n);
+    for (UINT i = 0; i < n && i < 16; ++i) {
+        ComPtr<IMMDevice> d;
+        LPWSTR id = nullptr;
+        if (FAILED(all->Item(i, &d)) || FAILED(d->GetId(&id)) || !id) continue;
+        AudioOut o;
+        o.id = id;
+        CoTaskMemFree(id);
+        ComPtr<IPropertyStore> ps;
+        if (SUCCEEDED(d->OpenPropertyStore(STGM_READ, &ps))) {
+            PROPVARIANT v;
+            PropVariantInit(&v);
+            if (SUCCEEDED(ps->GetValue(kOutName, &v)) && v.vt == VT_LPWSTR && v.pwszVal) o.name = v.pwszVal;
+            PropVariantClear(&v);
+        }
+        if (o.name.empty()) o.name = L"Sound output";
+        o.isDefault = o.id == defId;
+        out.push_back(std::move(o));
+    }
+    return out;
+}
+
+bool SetAudioOutput(const std::wstring& id) {
+    if (g_testOuts) {
+        bool found = false;
+        for (auto& o : g_testOutList) {
+            o.isDefault = o.id == id;
+            found = found || o.isDefault;
+        }
+        return found;
+    }
+    ComPtr<IPolicyConfig> pc;
+    if (FAILED(CoCreateInstance(kPolicyConfigClient, nullptr, CLSCTX_ALL, kPolicyConfigIid,
+                                reinterpret_cast<void**>(pc.GetAddressOf()))))
+        return false;
+    bool ok = true;
+    for (ERole role : {eConsole, eMultimedia, eCommunications}) ok = SUCCEEDED(pc->SetDefaultEndpoint(id.c_str(), role)) && ok;
+    g_volCheckedAt = 0; // the volume slider follows the new output
+    if (ok) mc::Log(L"Sound output changed");
+    return ok;
+}
+
+void SetTestAudioOutputs(const std::vector<AudioOut>* outs) {
+    g_testOuts = outs != nullptr;
+    g_testOutList = outs ? *outs : std::vector<AudioOut>{};
+}
+
+bool FlipNightLightData(std::vector<unsigned char>& d, bool on) {
+    // The layout the Settings app writes: byte 18 is 0x15 when on and 0x13 when off, and "on" adds
+    // the two bytes 10 00 at offset 23. Bytes 10..14 hold when it last changed.
+    if (d.size() < 30) return false;
+    const bool isOn = d[18] == 0x15;
+    if (!isOn && d[18] != 0x13) return false;
+    if (isOn && !(d[23] == 0x10 && d[24] == 0x00)) return false;
+    if (isOn == on) return true;
+    if (on) {
+        d.insert(d.begin() + 23, {0x10, 0x00});
+        d[18] = 0x15;
+    } else {
+        d.erase(d.begin() + 23, d.begin() + 25);
+        d[18] = 0x13;
+    }
+    // Move the change time forward a little, so Windows sees a newer setting and applies it.
+    for (int i = 10; i < 15; ++i) {
+        if ((d[i] & 0x80) && (d[i] & 0x7f) != 0x7f) {
+            ++d[i];
+            return true;
+        }
+    }
+    return false;
+}
+
+int NightLight() {
+    std::vector<unsigned char> d;
+    if (!ReadNightLight(d) || d.size() < 30) return -1;
+    if (d[18] == 0x15) return 1;
+    if (d[18] == 0x13) return 0;
+    return -1;
+}
+
+bool SetNightLight(bool on) {
+    std::vector<unsigned char> d;
+    if (ReadNightLight(d) && FlipNightLightData(d, on)) {
+        HKEY k = nullptr;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, kNightLightKey, 0, KEY_SET_VALUE, &k) == ERROR_SUCCESS) {
+            const LONG r = RegSetValueExW(k, L"Data", 0, REG_BINARY, d.data(), static_cast<DWORD>(d.size()));
+            RegCloseKey(k);
+            if (r == ERROR_SUCCESS) {
+                mc::Log(L"Night Light turned %s", on ? L"on" : L"off");
+                return true;
+            }
+        }
+    }
+    mc::Log(L"Night Light: layout not known here; opening Settings");
+    OpenSettingsPage(L"ms-settings:nightlight");
+    return false;
+}
+
+int BatterySaver() {
+    SYSTEM_POWER_STATUS ps = {};
+    if (!GetSystemPowerStatus(&ps) || ps.BatteryFlag == 128 || ps.BatteryFlag == 255) return -1;
+    return (ps.SystemStatusFlag & 1) ? 1 : 0;
+}
+
+int AirplaneMode() {
+    ComPtr<IRadioManager> rm;
+    if (FAILED(CoCreateInstance(kRadioManager, nullptr, CLSCTX_LOCAL_SERVER, kRadioManagerIid,
+                                reinterpret_cast<void**>(rm.GetAddressOf()))))
+        return -1;
+    int enabled = 0, unused = 0, reason = 0;
+    if (FAILED(rm->GetSystemRadioState(&enabled, &unused, &reason))) return -1;
+    return enabled ? 0 : 1; // radios enabled = airplane mode off
+}
+
+bool SetAirplaneMode(bool on) {
+    ComPtr<IRadioManager> rm;
+    if (SUCCEEDED(CoCreateInstance(kRadioManager, nullptr, CLSCTX_LOCAL_SERVER, kRadioManagerIid,
+                                   reinterpret_cast<void**>(rm.GetAddressOf()))) &&
+        SUCCEEDED(rm->SetSystemRadioState(on ? 0 : 1))) {
+        mc::Log(L"Airplane mode turned %s", on ? L"on" : L"off");
+        return true;
+    }
+    OpenSettingsPage(L"ms-settings:network-airplanemode");
+    return false;
+}
+
+} // namespace sys

@@ -231,7 +231,7 @@ std::vector<bt::Device> TestDevices() {
 const wchar_t* kSnapStages[] = {L"desktop",        L"controlcenter",  L"calendar",       L"logomenu",       L"appmenu",        L"launcher-search", L"launcher-chrome",
                                 L"launcher-grid",  L"settings-modules", L"settings-look", L"settings-dock",  L"settings-notify", L"settings-winanim",
                                 L"settings-system", L"settings-about", L"banner",        L"alert",          L"intro-hello",
-                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
+                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
 
 const wchar_t* kPhaseNames[6] = {L"Dock: pointer sweeps (magnify)", L"Control Center + calendar open/close",
                                  L"Launcher grid: page slides",     L"Settings: page and module changes",
@@ -1172,6 +1172,38 @@ void App::SelfTestStep() {
             tray::FeedForTest(tray::Pack(NIM_DELETE, me, 7, 0, 0, L""));
             t.Check(hid && back && tray::Items().empty(), L"tray: icons hide, come back and go away when their app says");
             t.Check(!taskbar::IsTaskbarWindow(nullptr) && taskbar::ExplorerTray() != hwnd_, L"tray: MacClone never mistakes itself for the taskbar");
+        }
+        // 18. Control Center: sound output picker and the Night Light switch.
+        {
+            const std::vector<sys::AudioOut> outs = {{L"a", L"Speakers", true}, {L"b", L"Headphones (AirPods Pro)", false},
+                                                     {L"c", L"Monitor", false}};
+            sys::SetTestAudioOutputs(&outs);
+            ToggleControlCenter();
+            if (cc_) {
+                cc_->OpenPageForTest(3);
+                const size_t rows = cc_->OutRowsForTest();
+                cc_->ClickForTest(300 + 1); // the second output's row
+                const auto now = sys::AudioOutputs();
+                t.Check(rows == 3 && now.size() == 3 && now[1].isDefault && !now[0].isDefault,
+                        L"Control Center: picking a sound output makes it the one Windows plays to");
+                cc_->Close();
+            }
+            sys::SetTestAudioOutputs(nullptr);
+            // A Night Light setting as Windows writes it (off), flipped on and back off.
+            std::vector<unsigned char> d(41, 0x00);
+            const unsigned char head[] = {0x43, 0x42, 0x01, 0x00, 0x0a, 0x02, 0x01, 0x00, 0x2a, 0x06,
+                                          0xc0, 0x8a, 0x91, 0xb4, 0x06, 0x2a, 0x2b, 0x0e, 0x13, 0x43, 0x42, 0x01, 0x00};
+            std::copy(std::begin(head), std::end(head), d.begin());
+            std::vector<unsigned char> on = d;
+            const bool flippedOn = sys::FlipNightLightData(on, true);
+            std::vector<unsigned char> off = on;
+            const bool flippedOff = sys::FlipNightLightData(off, false);
+            std::vector<unsigned char> odd = d;
+            odd[18] = 0x99;
+            t.Check(flippedOn && on.size() == 43 && on[18] == 0x15 && on[23] == 0x10 && on[24] == 0x00 && on[10] == 0xc1 &&
+                        flippedOff && off.size() == 41 && off[18] == 0x13 && off[10] == 0xc2 &&
+                        std::equal(off.begin() + 19, off.end(), d.begin() + 19) && !sys::FlipNightLightData(odd, true),
+                    L"Night Light: the setting flips on and off, and an unknown layout is left alone");
         }
         // 17. Lock screen: menus close and animations pause while locked; unlocking refreshes once.
         {
@@ -2242,6 +2274,16 @@ void App::SnapshotStep() {
             if (!updateCard_->Create()) updateCard_.reset();
         }
         if (updateCard_) updateCard_->ShowForTest(st == L"update-available" ? 0 : st == L"update-progress" ? 1 : 3);
+    }
+    if (st == L"sound-page") {
+        static const std::vector<sys::AudioOut> outs = {
+            {L"a", L"Speakers (Realtek(R) Audio)", false},
+            {L"b", L"Headphones (AirPods Pro)", true},
+            {L"c", L"LG ULTRAGEAR (NVIDIA High Definition Audio)", false},
+        };
+        sys::SetTestAudioOutputs(&outs);
+        ToggleControlCenter();
+        if (cc_) cc_->OpenPageForTest(3);
     }
     if (st == L"bt-page" || st == L"bt-hud" || st == L"bt-hud-off") {
         bt::SetTestDevices(TestDevices());

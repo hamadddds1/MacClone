@@ -2,6 +2,8 @@
 
 #include "menubar.h"
 
+#include <cwctype>
+
 using namespace ui;
 
 // ---------------------------------------------------------------------------------------------
@@ -83,6 +85,11 @@ enum : int {
     kCcSoundMore = 19,
     kCcPlayer = 20,
     kCcBtSettings = 21,
+    kCcNight = 22,
+    kCcSaver = 23,
+    kCcAirplane = 24,
+    kCcSoundSettings = 25,
+    kCcOut0 = 300,
     kCcNet0 = 100,
     kCcBt0 = 200,
 };
@@ -103,6 +110,9 @@ void ControlCenter::OnOpen() {
     bright_ = sys::Brightness();
     dnd_ = sys::DoNotDisturb();
     dark_ = sys::AppsDark();
+    night_ = sys::NightLight();
+    saver_ = sys::BatterySaver();
+    airplane_ = sys::AirplaneMode();
 }
 
 void ControlCenter::OnStatus() {
@@ -130,6 +140,7 @@ void ControlCenter::OnBluetooth() {
 void ControlCenter::OpenPageForTest(int page) {
     page_ = page;
     bt_ = bt::Devices();
+    outs_ = sys::AudioOutputs();
     Resize();
 }
 
@@ -148,7 +159,11 @@ float ControlCenter::PanelH() {
         const size_t n = std::min<size_t>(nets_.size(), 9);
         return 12 + 34 + 8 + (n ? n * 32.0f : 40.0f) + 8 + 36 + 8;
     }
-    return 12 + 136 + 10 + 64 + 10 + 64 + 10 + kMusicH + 10 + 30 + 6;
+    if (page_ == kSound) {
+        const size_t n = std::min<size_t>(outs_.size(), 8);
+        return 12 + 34 + 8 + (n ? n * 38.0f : 40.0f) + 8 + 36 + 8;
+    }
+    return 12 + 136 + 10 + kSwitchH + 10 + 64 + 10 + 64 + 10 + kMusicH + 10 + 30 + 6;
 }
 
 void ControlCenter::Tile(ID2D1DeviceContext* dc, const D2D1_RECT_F& r) {
@@ -182,6 +197,7 @@ void ControlCenter::DrawUI(ID2D1DeviceContext* dc) {
     const D2D1_RECT_F p = Inset(PanelRect(), 12, 12);
     if (page_ == kWifi) DrawWifiPage(dc, p);
     else if (page_ == kBt) DrawBtPage(dc, p);
+    else if (page_ == kSound) DrawSoundPage(dc, p);
     else DrawMain(dc, p);
 }
 
@@ -261,6 +277,38 @@ void ControlCenter::DrawMain(ID2D1DeviceContext* dc, const D2D1_RECT_F& p) {
              11.0f, th.text2);
     }
     y += 136 + 10;
+
+    // Night Light, battery saver, airplane mode: three small switches in a row.
+    {
+        const float w = (W - 20) / 3;
+        struct Sw {
+            int id;
+            const wchar_t* name;
+            int state;
+            void (*glyph)(ID2D1DeviceContext*, const D2D1_RECT_F&, D2D1_COLOR_F);
+        };
+        const Sw sw[3] = {
+            {kCcNight, mc::T(L"Cahaya Malam", L"Night Light"), night_, GSun},
+            {kCcSaver, mc::T(L"Hemat Baterai", L"Battery Saver"), saver_, GLeaf},
+            {kCcAirplane, mc::T(L"Mode Pesawat", L"Airplane Mode"), airplane_, GAirplane},
+        };
+        for (int i = 0; i < 3; ++i) {
+            const D2D1_RECT_F t = D2D1::RectF(p.left + i * (w + 10), y, p.left + i * (w + 10) + w, y + kSwitchH);
+            Tile(dc, t);
+            HitArea(sw[i].id, t);
+            if (Hover(sw[i].id)) FillRR(dc, t, 14, th.hover);
+            const float cx = (t.left + t.right) / 2;
+            Circle(dc, sw[i].id, cx, t.top + 26, 30, sw[i].state > 0, sw[i].glyph);
+            Text(dc, sw[i].name, D2D1::RectF(t.left + 2, t.top + 46, t.right - 2, t.top + 62), 11.0f, th.text, ui::kCenter,
+                 DWRITE_FONT_WEIGHT_SEMI_BOLD);
+            const wchar_t* sub = sw[i].state > 0 ? mc::T(L"Nyala", L"On")
+                                 : sw[i].state == 0 ? mc::T(L"Mati", L"Off")
+                                 : sw[i].id == kCcSaver ? mc::T(L"Tanpa baterai", L"No battery")
+                                                        : mc::T(L"Pengaturan", L"Settings");
+            Text(dc, sub, D2D1::RectF(t.left + 2, t.top + 60, t.right - 2, t.bottom - 2), 10.0f, th.text2, ui::kCenter);
+        }
+    }
+    y += kSwitchH + 10;
 
     // Display.
     {
@@ -417,6 +465,52 @@ void ControlCenter::DrawBtPage(ID2D1DeviceContext* dc, const D2D1_RECT_F& p) {
     Text(dc, mc::T(L"Pengaturan Bluetooth…", L"Bluetooth Settings…"), Inset(r, 10, 0), 12.5f, th.text);
 }
 
+void ControlCenter::DrawSoundPage(ID2D1DeviceContext* dc, const D2D1_RECT_F& p) {
+    const auto& th = Th();
+    float y = p.top;
+    PageHeader(dc, p, mc::T(L"Output Suara", L"Sound Output"));
+    y += 34 + 8;
+    dc->FillRectangle(D2D1::RectF(p.left, y - 5, p.right, y - 4.5f), Gfx::Get().Brush(th.separator));
+    if (outs_.empty()) {
+        Text(dc, mc::T(L"Tidak ada perangkat suara", L"No sound device"), D2D1::RectF(p.left, y, p.right, y + 40), 12.5f, th.text2,
+             ui::kCenter);
+        y += 40;
+    } else {
+        const size_t n = std::min<size_t>(outs_.size(), 8);
+        for (size_t i = 0; i < n; ++i) {
+            const sys::AudioOut& o = outs_[i];
+            const D2D1_RECT_F r = D2D1::RectF(p.left, y, p.right, y + 36);
+            Row(dc, kCcOut0 + static_cast<int>(i), r, 8);
+            const float cx = r.left + 18, cy = (r.top + r.bottom) / 2;
+            const float on = mc::Clamp(Spring(kCcOut0 + 5000 + static_cast<int>(i), o.isDefault ? 1.0f : 0.0f, 20.0f), 0, 1);
+            const D2D1_COLOR_F off = th.dark ? Rgba(255, 255, 255, 0.14f) : Rgba(0, 0, 0, 0.08f);
+            D2D1_COLOR_F fill = off;
+            fill.r = mc::Lerp(off.r, th.accent.r, on);
+            fill.g = mc::Lerp(off.g, th.accent.g, on);
+            fill.b = mc::Lerp(off.b, th.accent.b, on);
+            fill.a = mc::Lerp(off.a, 1.0f, on);
+            FillCircle(dc, cx, cy, 13, fill);
+            // Headphones for anything that sounds like them, a speaker for the rest.
+            std::wstring low = o.name;
+            for (auto& ch : low) ch = static_cast<wchar_t>(towlower(ch));
+            const bool phones = low.find(L"headphone") != std::wstring::npos || low.find(L"headset") != std::wstring::npos ||
+                                low.find(L"airpods") != std::wstring::npos || low.find(L"buds") != std::wstring::npos;
+            const D2D1_RECT_F g = D2D1::RectF(cx - 7.5f, cy - 7.5f, cx + 7.5f, cy + 7.5f);
+            const D2D1_COLOR_F gc = on > 0.5f ? th.onAccent : th.text;
+            if (phones) GHeadphones(dc, g, gc);
+            else GVolume(dc, g, gc, 1.0f, false);
+            Text(dc, o.name, D2D1::RectF(r.left + 40, r.top, r.right - 28, r.bottom), 12.5f, th.text, ui::kLeft,
+                 o.isDefault ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL);
+            if (o.isDefault) GCheck(dc, D2D1::RectF(r.right - 22, cy - 6, r.right - 10, cy + 6), th.accent);
+            y += 38;
+        }
+    }
+    y += 8;
+    const D2D1_RECT_F r = D2D1::RectF(p.left, y, p.right, y + 30);
+    Row(dc, kCcSoundSettings, r, 8);
+    Text(dc, mc::T(L"Pengaturan Suara…", L"Sound Settings…"), Inset(r, 10, 0), 12.5f, th.text);
+}
+
 void ControlCenter::DrawWifiPage(ID2D1DeviceContext* dc, const D2D1_RECT_F& p) {
     const auto& th = Th();
     float y = p.top;
@@ -546,8 +640,37 @@ void ControlCenter::OnClick(int id) {
         sys::OpenSettingsPage(L"ms-settings:display");
         return;
     case kCcSoundMore:
+        // Pick where the sound goes, like the Mac's Sound module.
+        outs_ = sys::AudioOutputs();
+        page_ = kSound;
+        Resize();
+        return;
+    case kCcSoundSettings:
         Close();
         sys::OpenSettingsPage(L"ms-settings:sound");
+        return;
+    case kCcNight:
+        if (night_ < 0 || !sys::SetNightLight(night_ == 0)) {
+            Close();
+            if (night_ < 0) sys::OpenSettingsPage(L"ms-settings:nightlight");
+            return;
+        }
+        night_ = night_ == 0 ? 1 : 0;
+        Repaint();
+        return;
+    case kCcSaver:
+        // Windows lets only its own settings switch battery saver.
+        Close();
+        sys::OpenSettingsPage(L"ms-settings:batterysaver");
+        return;
+    case kCcAirplane:
+        if (airplane_ < 0 || !sys::SetAirplaneMode(airplane_ == 0)) {
+            Close();
+            if (airplane_ < 0) sys::OpenSettingsPage(L"ms-settings:network-airplanemode");
+            return;
+        }
+        airplane_ = sys::AirplaneMode();
+        Repaint();
         return;
     case kCcSettings:
         Close();
@@ -565,6 +688,20 @@ void ControlCenter::OnClick(int id) {
             }
             d.busy = true;
             Repaint();
+            return;
+        }
+        if (id >= kCcOut0 && id < kCcOut0 + static_cast<int>(outs_.size())) {
+            const std::wstring target = outs_[id - kCcOut0].id;
+            if (outs_[id - kCcOut0].isDefault) return;
+            if (!sys::SetAudioOutput(target)) {
+                Close();
+                sys::OpenSettingsPage(L"ms-settings:sound");
+                return;
+            }
+            // Show the tick moving at once; Windows confirms a moment later.
+            for (auto& o : outs_) o.isDefault = o.id == target;
+            Repaint();
+            sys::Refresh();
             return;
         }
         if (id >= kCcNet0 && id < kCcNet0 + static_cast<int>(nets_.size())) {

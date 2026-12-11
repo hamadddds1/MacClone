@@ -81,4 +81,31 @@ void LogOff();
 // Opens a page of Windows Settings, for example L"ms-settings:bluetooth".
 void OpenSettingsPage(const wchar_t* uri);
 
+// Sound outputs (speakers, headphones, monitors, AirPods) and which one Windows plays to.
+struct AudioOut {
+    std::wstring id;
+    std::wstring name;   // "Speakers (Realtek(R) Audio)"
+    bool isDefault = false;
+};
+std::vector<AudioOut> AudioOutputs();
+// Makes Windows play everything through this output. Returns false if Windows refused.
+bool SetAudioOutput(const std::wstring& id);
+void SetTestAudioOutputs(const std::vector<AudioOut>* outs); // self-test: a fake list (nullptr: real)
+
+// Night Light. -1: this PC has none (or Windows keeps it where MacClone can't read it).
+// Experimental: Windows has no public switch, so this flips the same setting the Settings app
+// writes; if its layout is not the one MacClone knows, it opens Night Light settings instead.
+int NightLight();
+bool SetNightLight(bool on);
+// The setting's data turned on or off in place. Returns false if its layout is unknown (the
+// self-test uses this on sample data).
+bool FlipNightLightData(std::vector<unsigned char>& data, bool on);
+
+// Battery saver (energy saver on Windows 11). -1: no battery.
+int BatterySaver();
+
+// Airplane mode. -1: Windows' radio switch is not available here.
+int AirplaneMode();
+bool SetAirplaneMode(bool on);
+
 } // namespace sys

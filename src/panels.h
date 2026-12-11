@@ -42,6 +42,8 @@ public:
     void OpenPageForTest(int page);
     int PageForTest() const { return page_; }
     size_t BtRowsForTest() const { return bt_.size(); }
+    size_t OutRowsForTest() const { return outs_.size(); }
+    void ClickForTest(int id) { OnClick(id); }
 
 protected:
     float PanelW() const override { return 320.0f; }
@@ -57,12 +59,13 @@ private:
     void DrawMain(ID2D1DeviceContext* dc, const D2D1_RECT_F& p);
     void DrawWifiPage(ID2D1DeviceContext* dc, const D2D1_RECT_F& p);
     void DrawBtPage(ID2D1DeviceContext* dc, const D2D1_RECT_F& p);
+    void DrawSoundPage(ID2D1DeviceContext* dc, const D2D1_RECT_F& p);
     void PageHeader(ID2D1DeviceContext* dc, const D2D1_RECT_F& p, const wchar_t* title);
     void Tile(ID2D1DeviceContext* dc, const D2D1_RECT_F& r);
     void Circle(ID2D1DeviceContext* dc, int id, float cx, float cy, float d, bool on,
                 void (*glyph)(ID2D1DeviceContext*, const D2D1_RECT_F&, D2D1_COLOR_F), bool enabled = true);
 
-    enum Page { kMain, kWifi, kBt };
+    enum Page { kMain, kWifi, kBt, kSound };
     int page_ = kMain;
     std::vector<bt::Device> bt_;
     bool scanning_ = false;
@@ -75,6 +78,9 @@ private:
     bool playing_ = false;
     bool dragBright_ = false, dragVol_ = false;
     bool dnd_ = false, dark_ = false;
+    int night_ = -1, saver_ = -1, airplane_ = -1; // -1: not available here
+    std::vector<sys::AudioOut> outs_;
+    static constexpr float kSwitchH = 76.0f;
 };
 
 class CalendarPanel : public Panel {
