@@ -2,14 +2,21 @@ name: Build
 
 # Builds MacClone.exe and the installer MacCloneSetup.exe with MinGW-w64 on Linux.
 # Every push and pull request uploads both as a workflow artifact.
-# A tag like v2.2.0 also creates a GitHub release with the installer attached.
+# A tag like v2.3.0 (pushed, or made on the Releases page) also puts the installer on a GitHub release.
 
 on:
   push:
     branches: ["**"]
     tags: ["v*"]
   pull_request:
+  release:
+    types: [published]
   workflow_dispatch:
+
+# A release made on GitHub can start this twice (tag push + release); run one at a time.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -18,7 +25,18 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      # This repository uses SHA-256 object IDs, which actions/checkout can't fetch yet,
+      # so the code is checked out with plain git.
+      - name: Check out (SHA-256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth 1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --format='Checked out %H: %s'
 
       - name: Install MinGW-w64 (posix threads)
         run: |
@@ -62,5 +80,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$TAG" out/MacCloneSetup.exe out/MacClone.exe out/SHA256SUMS.txt \
-            --repo "$GITHUB_REPOSITORY" --title "MacClone $TAG" --generate-notes
+          # The release may already exist if it was made on GitHub's Releases page;
+          # then only the files are added (or replaced).
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/MacCloneSetup.exe out/MacClone.exe out/SHA256SUMS.txt \
+              --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" out/MacCloneSetup.exe out/MacClone.exe out/SHA256SUMS.txt \
+              --repo "$GITHUB_REPOSITORY" --title "MacClone $TAG" --generate-notes
+          fi
