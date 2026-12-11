@@ -78,6 +78,8 @@ int MatchScore(const std::wstring& name, const std::wstring& query);
 
 // The user's Downloads folder.
 std::wstring DownloadsDir();
+// Where a .lnk shortcut points ("" when it can't be read).
+std::wstring ShortcutTarget(const std::wstring& lnk);
 // Newest first. Slow for big folders: call on a worker thread.
 std::vector<StackItem> ListFolder(const std::wstring& dir, size_t max);
 

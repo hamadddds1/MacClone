@@ -1072,6 +1072,10 @@ void SettingsWindow::PageLauncher(ID2D1DeviceContext* dc) {
     ToggleRow(dc, kIdW + 0, mc::T(L"Nyalakan launcher", L"Turn on the launcher"), L"", c.modLauncher);
     ChoiceRow(dc, kIdW + 10, mc::T(L"Pintasan", L"Shortcut"), {L"Alt+Space", L"Ctrl+Space"}, c.launcherHotkey);
     ToggleRow(dc, kIdW + 20, mc::T(L"Hitung cepat", L"Quick math"), mc::T(L"Ketik 12*8+5 untuk langsung lihat hasilnya", L"Type 12*8+5 to see the result"), c.calculator);
+    ToggleRow(dc, kIdW + 21, mc::T(L"Cari file juga", L"Find files too"),
+              mc::T(L"Desktop, Downloads, Documents, Pictures, Videos, Music dan file terbaru",
+                    L"Desktop, Downloads, Documents, Pictures, Videos, Music and recent files"),
+              c.spotlightFiles);
     if (ButtonRow(dc, kIdW + 30, mc::T(L"App baru belum muncul?", L"New app missing?"), mc::T(L"Muat ulang daftar", L"Reload list")))
         App::Get().ReindexApps();
 }

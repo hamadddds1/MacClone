@@ -1,4 +1,5 @@
 #include "launcher.h"
+#include "sysinfo.h"
 
 #include <cmath>
 #include <thread>
@@ -13,6 +14,8 @@ const int kMaxResults = 8;
 const float kShadow = 30.0f;
 const UINT_PTR kCaretTimer = 11;
 const int kIconPx = 96;
+const UINT kMsgFilesFound = WM_APP + 0x3A1;
+const size_t kMaxApps = 4, kMaxPlaces = 2;
 
 enum : int { kLField = 1, kLPrev = 2, kLNext = 3, kLRow0 = 100, kLDot0 = 900, kLGrid0 = 1000 };
 
@@ -262,6 +265,7 @@ void Launcher::Open(bool grid) {
 
 void Launcher::Close() {
     KillTimer(hwnd_, kCaretTimer);
+    fileSearch_.Cancel();
     if (Visible() && !Closing()) AnimateClose(grid_ ? 1.06f : 0.97f, 0.14f);
 }
 
@@ -271,10 +275,36 @@ LRESULT Launcher::HandleMore(UINT m, WPARAM w, LPARAM l) {
         Repaint();
         return 0;
     }
+    if (m == kMsgFilesFound) {
+        std::vector<spot::FileHit> hits;
+        std::wstring forQ;
+        if (fileSearch_.Take(hits, &forQ) && forQ == lastFileQuery_ && Visible() && !grid_) {
+            files_ = std::move(hits);
+            fileBmp_.assign(files_.size(), nullptr);
+            Search(true);
+            Layout();
+            Repaint();
+        }
+        return 0;
+    }
     return Surface::Handle(m, w, l);
 }
 
-void Launcher::Search() {
+void Launcher::StartFileSearch(const std::wstring& q) {
+    if (!App::Get().Cfg().spotlightFiles || q.size() < 2) {
+        fileSearch_.Cancel();
+        lastFileQuery_.clear();
+        files_.clear();
+        fileBmp_.clear();
+        return;
+    }
+    if (q == lastFileQuery_) return;
+    lastFileQuery_ = q;
+    fileSearch_.Start(q, hwnd_, kMsgFilesFound);
+}
+
+void Launcher::Search(bool keepSelection) {
+    const std::wstring was = keepSelection && sel_ >= 0 && sel_ < static_cast<int>(results_.size()) ? results_[sel_].title : L"";
     results_.clear();
     sel_ = 0;
     std::wstring q = mc::ToLower(query_);
@@ -284,6 +314,7 @@ void Launcher::Search() {
         page_ = 0;
         return;
     }
+    if (!keepSelection) StartFileSearch(q);
     if (q.empty()) return;
     std::wstring calc;
     if (App::Get().Cfg().calculator && Evaluate(q, calc)) {
@@ -292,6 +323,12 @@ void Launcher::Search() {
         r.title = L"= " + calc;
         r.sub = mc::T(L"Enter untuk menyalin hasilnya", L"Enter copies the result");
         r.score = 100000;
+        results_.push_back(r);
+    } else if (spot::Convert(q, calc)) {
+        Result r;
+        r.kind = Kind::Convert;
+        r.title = L"= " + calc;
+        r.sub = mc::T(L"Enter untuk menyalin hasilnya", L"Enter copies the result");
         results_.push_back(r);
     }
     std::vector<Result> hits;
@@ -307,9 +344,28 @@ void Launcher::Search() {
         hits.push_back(r);
     }
     std::sort(hits.begin(), hits.end(), [](const Result& a, const Result& b) { return a.score > b.score; });
-    for (auto& h : hits) {
-        if (static_cast<int>(results_.size()) >= kMaxResults - 2) break;
-        results_.push_back(h);
+    const auto places = spot::Places(q, kMaxPlaces);
+    // Fewer apps when settings or files also match, so every kind gets a row.
+    const size_t appRows = places.empty() && files_.empty() ? kMaxResults - 2 : kMaxApps;
+    for (size_t i = 0; i < hits.size() && i < appRows; ++i) results_.push_back(hits[i]);
+    for (const auto& p : places) {
+        Result r;
+        r.kind = Kind::Place;
+        r.title = p.title;
+        r.sub = p.sub;
+        r.target = p.target;
+        r.glyph = p.glyph;
+        results_.push_back(r);
+    }
+    // Files from the last search that still match what is typed now; the new ones replace them.
+    for (size_t i = 0; i < files_.size(); ++i) {
+        if (spot::NameScore(mc::ToLower(files_[i].name), q) <= 0) continue;
+        Result r;
+        r.kind = Kind::File;
+        r.app = static_cast<int>(i);
+        r.title = files_[i].name;
+        r.sub = files_[i].folder;
+        results_.push_back(r);
     }
     Result files;
     files.kind = Kind::Files;
@@ -321,6 +377,31 @@ void Launcher::Search() {
     web.title = mc::T(L"Cari “", L"Search the web for “") + query_ + L"”" + mc::T(L" di web", L"");
     web.sub = mc::T(L"Buka di browser", L"Opens in your browser");
     results_.push_back(web);
+    // On a short screen the list stops above the bottom edge: apps give up rows first.
+    const RECT m = App::Get().MonitorRect();
+    const float avail = (m.bottom - m.top) / std::max(0.5f, App::Get().MonitorScale()) * 0.74f - kFieldH - 12 - 2 * kShadow;
+    const size_t fit = static_cast<size_t>(std::max(4.0f, avail / kRowH));
+    while (results_.size() > fit) {
+        auto lastApp = std::find_if(results_.rbegin(), results_.rend(), [](const Result& r) { return r.kind == Kind::App; });
+        if (lastApp == results_.rend()) lastApp = std::find_if(results_.rbegin(), results_.rend(), [](const Result& r) { return r.kind == Kind::File; });
+        if (lastApp == results_.rend()) break;
+        results_.erase(std::next(lastApp).base());
+    }
+    if (!was.empty())
+        for (size_t i = 0; i < results_.size(); ++i)
+            if (results_[i].title == was) sel_ = static_cast<int>(i);
+}
+
+std::vector<std::wstring> Launcher::RowsForTest(const std::wstring& query) {
+    const bool g = grid_;
+    grid_ = false;
+    query_ = query;
+    Search(true);
+    std::vector<std::wstring> out;
+    const wchar_t* names[] = {L"app", L"calc", L"convert", L"file", L"place", L"files", L"web"};
+    for (const auto& r : results_) out.push_back(std::wstring(names[static_cast<int>(r.kind)]) + L":" + r.title);
+    grid_ = g;
+    return out;
 }
 
 std::vector<int> Launcher::GridApps() const {
@@ -350,10 +431,49 @@ void Launcher::Activate(int index) {
         break;
     }
     case Kind::Calc:
+    case Kind::Convert:
         CopyText(hwnd_, r.title.substr(2));
         App::Get().Notify(mc::T(L"Disalin", L"Copied"), r.title.substr(2));
         Close();
         break;
+    case Kind::File: {
+        if (r.app < 0 || r.app >= static_cast<int>(files_.size())) break;
+        const std::wstring path = files_[r.app].path;
+        Close();
+        // Ctrl+Enter shows it in its folder, as Cmd+Enter does on the Mac.
+        if (GetKeyState(VK_CONTROL) < 0) apps::OpenAsync(L"explorer.exe", L"/select,\"" + path + L"\"");
+        else apps::OpenAsync(path);
+        break;
+    }
+    case Kind::Place: {
+        const std::wstring t = r.target;
+        Close();
+        auto confirm = [](const std::wstring& title, const std::wstring& button, std::function<void()> act) {
+            App::Get().ShowAlert(title,
+                                 mc::T(L"App yang terbuka akan ditutup. Simpan pekerjaanmu dulu.", L"Open apps will close. Save your work first."),
+                                 {button, mc::T(L"Batal", L"Cancel")}, [act](int b) {
+                                     if (b == 0) act();
+                                 });
+        };
+        if (t == L"cmd:lock") sys::Lock();
+        else if (t == L"cmd:sleep") sys::Sleep();
+        else if (t == L"cmd:restart")
+            confirm(mc::T(L"Mulai ulang komputer sekarang?", L"Restart your computer now?"), mc::T(L"Mulai Ulang", L"Restart"),
+                    [] { sys::Restart(); });
+        else if (t == L"cmd:shutdown")
+            confirm(mc::T(L"Matikan komputer sekarang?", L"Shut down your computer now?"), mc::T(L"Matikan", L"Shut Down"),
+                    [] { sys::ShutDown(); });
+        else if (t == L"cmd:trash")
+            App::Get().ShowAlert(mc::T(L"Kosongkan Sampah?", L"Empty the Trash?"),
+                                 mc::T(L"File di Sampah akan dihapus permanen.", L"Files in the Trash will be deleted for good."),
+                                 {mc::T(L"Kosongkan", L"Empty Trash"), mc::T(L"Batal", L"Cancel")}, [](int b) {
+                                     if (b == 0) SHEmptyRecycleBinW(nullptr, nullptr, SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI);
+                                 });
+        else if (t.rfind(L"macclone:", 0) == 0) App::Get().OpenSettings(_wtoi(t.c_str() + 9));
+        else if (t.rfind(L"ms-settings:", 0) == 0) sys::OpenSettingsPage(t.c_str());
+        else apps::OpenAsync(t);
+        break;
+    }
     case Kind::Files:
         Close();
         apps::OpenAsync(L"search-ms:query=" + UrlEncode(query_) + L"&crumb=location:" + UrlEncode(L"%USERPROFILE%"));
@@ -512,6 +632,18 @@ void Launcher::DrawUI(ID2D1DeviceContext* dc) {
     else DrawSearch(dc);
 }
 
+void Launcher::DrawFileIcon(ID2D1DeviceContext* dc, int i, const D2D1_RECT_F& r, D2D1_COLOR_F fallback) {
+    if (fileGen_ != Gfx::Get().Generation()) {
+        fileBmp_.clear();
+        fileGen_ = Gfx::Get().Generation();
+    }
+    if (fileBmp_.size() != files_.size()) fileBmp_.assign(files_.size(), nullptr);
+    if (i < 0 || i >= static_cast<int>(files_.size())) return;
+    if (!fileBmp_[i] && !files_[i].icon.Empty()) fileBmp_[i] = Gfx::Get().MakeBitmap(files_[i].icon);
+    if (fileBmp_[i]) dc->DrawBitmap(fileBmp_[i].Get(), Inset(r, 1, 1), 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+    else GFolderLine(dc, Inset(r, 5, 5), fallback);
+}
+
 void Launcher::DrawSearch(ID2D1DeviceContext* dc) {
     const auto& th = Th();
     const D2D1_RECT_F panel = D2D1::RectF(kShadow, kShadow, Dw() - kShadow, Dh() - kShadow);
@@ -533,12 +665,23 @@ void Launcher::DrawSearch(ID2D1DeviceContext* dc) {
         const D2D1_RECT_F icon = D2D1::RectF(row.left + 8, row.top + 5, row.left + 40, row.bottom - 5);
         switch (r.kind) {
         case Kind::App: DrawAppIcon(dc, r.app, icon); break;
-        case Kind::Calc: GCalc(dc, Inset(icon, 5, 5), tc); break;
+        case Kind::Calc:
+        case Kind::Convert: GCalc(dc, Inset(icon, 5, 5), tc); break;
+        case Kind::File: DrawFileIcon(dc, r.app, icon, tc); break;
+        case Kind::Place:
+            switch (r.glyph) {
+            case spot::kPower: GPower(dc, Inset(icon, 6, 6), tc); break;
+            case spot::kLock: GShield(dc, Inset(icon, 6, 6), tc); break;
+            case spot::kMoon: GMoon(dc, Inset(icon, 6, 6), tc); break;
+            case spot::kWindows: GWindows(dc, Inset(icon, 6, 6), tc); break;
+            default: GGear(dc, Inset(icon, 6, 6), tc); break;
+            }
+            break;
         case Kind::Files: GFolderLine(dc, Inset(icon, 5, 5), tc); break;
         case Kind::Web: GGlobe(dc, Inset(icon, 5, 5), tc); break;
         }
         Text(dc, r.title, D2D1::RectF(icon.right + 12, row.top, row.right - 150, row.bottom), 14.5f, tc,
-             ui::kLeft, r.kind == Kind::Calc ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL);
+             ui::kLeft, r.kind == Kind::Calc || r.kind == Kind::Convert ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL);
         Text(dc, r.sub, D2D1::RectF(row.right - 250, row.top, row.right - 12, row.bottom), 12.0f, sc, ui::kRight);
         y += kRowH;
     }

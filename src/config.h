@@ -75,6 +75,7 @@ struct Config {
     // Launcher
     int launcherHotkey = 0;      // 0 Alt+Space, 1 Ctrl+Space
     bool calculator = true;
+    bool spotlightFiles = true;  // the search also finds files in the user's folders
 
     // Window animations (off until the user turns them on after a warning)
     bool winAnim = false;

@@ -195,6 +195,9 @@ bool SystemListIcon(const std::wstring& parsingName, int px, IconPixels& out) {
 
 namespace apps {
 
+std::wstring ShortcutTarget(const std::wstring& lnk) { return ResolveShortcut(lnk); }
+
+
 bool PixelsFromIcon(HICON icon, IconPixels& out) { return icon && HIconToPixels(icon, out); }
 
 bool IsOwnWindow(HWND h) {

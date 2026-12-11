@@ -208,6 +208,7 @@ void Config::Load() {
 
     launcherHotkey = Clampi(ReadInt(path, L"Launcher", L"Hotkey", 0), 0, 1);
     calculator = ReadBool(path, L"Launcher", L"Calculator", true);
+    spotlightFiles = ReadBool(path, L"Launcher", L"Files", true);
 
     winAnim = ReadBool(path, L"WindowAnimation", L"Enabled", false);
     winAnimWarned = ReadBool(path, L"WindowAnimation", L"Warned", false);
@@ -331,6 +332,7 @@ bool Config::Save() const {
 
     WriteInt(ini, L"Launcher", L"Hotkey", launcherHotkey);
     WriteBool(ini, L"Launcher", L"Calculator", calculator);
+    WriteBool(ini, L"Launcher", L"Files", spotlightFiles);
 
     WriteBool(ini, L"WindowAnimation", L"Enabled", winAnim);
     WriteBool(ini, L"WindowAnimation", L"Warned", winAnimWarned);

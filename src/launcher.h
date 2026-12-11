@@ -4,6 +4,7 @@
 // The window and the app list are made ahead of time, so opening it never waits for anything.
 #pragma once
 #include "app.h"
+#include "spotlight.h"
 #include "apps.h"
 
 #include <mutex>
@@ -22,7 +23,11 @@ public:
     bool Grid() const { return grid_; }
 
 protected:
-    void DropCaches() override { cache_ = glass::Cache(); for (auto& b : iconBmp_) b.Reset(); }
+    void DropCaches() override {
+        cache_ = glass::Cache();
+        for (auto& b : iconBmp_) b.Reset();
+        fileBmp_.clear();
+    }
     void DrawUI(ID2D1DeviceContext* dc) override;
     void OnClick(int id) override;
     void OnHover(int id) override;
@@ -33,17 +38,21 @@ protected:
     LRESULT HandleMore(UINT m, WPARAM w, LPARAM l) override;
 
 private:
-    enum class Kind { App, Calc, Files, Web };
+    enum class Kind { App, Calc, Convert, File, Place, Files, Web };
     struct Result {
         Kind kind = Kind::App;
-        int app = -1;           // index into apps_
+        int app = -1;           // index into apps_, or files_ for a file
+        std::wstring target;    // a place's target
+        int glyph = 0;
         std::wstring title, sub;
         int score = 0;
     };
     void Layout();
-    void Search();
+    void Search(bool keepSelection = false);
+    void StartFileSearch(const std::wstring& q);
     void Activate(int index);
     void DrawSearch(ID2D1DeviceContext* dc);
+    void DrawFileIcon(ID2D1DeviceContext* dc, int i, const D2D1_RECT_F& r, D2D1_COLOR_F fallback);
     void DrawGrid(ID2D1DeviceContext* dc);
     void DrawField(ID2D1DeviceContext* dc, const D2D1_RECT_F& r, float fontPx, bool big);
     void DrawAppIcon(ID2D1DeviceContext* dc, int app, const D2D1_RECT_F& r);
@@ -69,4 +78,15 @@ private:
     uint64_t iconGen_ = 0;
     bool indexing_ = false, indexReady_ = false;
     int bitmapsThisFrame_ = 0;
+
+    // Files found for the query (kept while the next search runs, filtered by what is typed).
+    spot::FileSearch fileSearch_;
+    std::vector<spot::FileHit> files_;
+    std::vector<ComPtr<ID2D1Bitmap1>> fileBmp_;
+    uint64_t fileGen_ = 0;
+    std::wstring lastFileQuery_;
+
+public:
+    // Self-test: the result rows of a query in the search, as "kind:title" lines.
+    std::vector<std::wstring> RowsForTest(const std::wstring& query);
 };

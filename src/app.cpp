@@ -21,6 +21,7 @@
 #include "bt.h"
 #include "devicehud.h"
 #include "updater.h"
+#include "spotlight.h"
 
 #include <dbt.h>
 #include <psapi.h>
@@ -232,7 +233,7 @@ std::vector<bt::Device> TestDevices() {
 }
 
 
-const wchar_t* kSnapStages[] = {L"desktop",        L"controlcenter",  L"calendar",       L"calendar-open",  L"logomenu",       L"appmenu",        L"launcher-search", L"launcher-chrome",
+const wchar_t* kSnapStages[] = {L"desktop",        L"controlcenter",  L"calendar",       L"calendar-open",  L"logomenu",       L"appmenu",        L"launcher-search", L"spotlight-settings", L"spotlight-convert", L"launcher-chrome",
                                 L"launcher-grid",  L"settings-modules", L"settings-look", L"settings-dock",  L"settings-notify", L"settings-winanim",
                                 L"settings-system", L"settings-about", L"banner",        L"alert",          L"intro-hello",
                                 L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
@@ -1210,6 +1211,54 @@ void App::SelfTestStep() {
             tray::FeedForTest(tray::Pack(NIM_DELETE, me, 7, 0, 0, L""));
             t.Check(hid && back && tray::Items().empty(), L"tray: icons hide, come back and go away when their app says");
             t.Check(!taskbar::IsTaskbarWindow(nullptr) && taskbar::ExplorerTray() != hwnd_, L"tray: MacClone never mistakes itself for the taskbar");
+        }
+        // 22. Spotlight: unit conversions, settings and commands, files in the user's folders.
+        {
+            std::wstring a, b, c, d, e;
+            const bool conv = spot::Convert(L"10 km", a) && a == L"6.21 mi" && spot::Convert(L"5 kg to lb", b) && b == L"11.02 lb" &&
+                              spot::Convert(L"30 c in f", c) && c == L"86°F" && spot::Convert(L"100 F", d) && d == L"37.78°C" &&
+                              !spot::Convert(L"10 km to kg", e) && !spot::Convert(L"hello", e) && !spot::Convert(L"12", e);
+            t.Check(conv, L"Spotlight: unit conversions (" + a + L", " + b + L", " + c + L", " + d + L")");
+            auto firstPlace = [](const wchar_t* q) {
+                const auto p = spot::Places(q, 2);
+                return p.empty() ? std::wstring() : p[0].target;
+            };
+            t.Check(firstPlace(L"blue") == L"ms-settings:bluetooth" && firstPlace(L"wifi") == L"ms-settings:network-wifi" &&
+                        firstPlace(L"lock") == L"cmd:lock" && firstPlace(L"restart") == L"cmd:restart" && firstPlace(L"x").empty(),
+                    L"Spotlight: Windows settings pages and commands by name");
+            wchar_t tmp[MAX_PATH] = {};
+            GetTempPathW(MAX_PATH, tmp);
+            const std::wstring root = std::wstring(tmp) + L"MacCloneSpotTest";
+            const std::wstring deep = root + L"\\Kerja\\2026";
+            CreateDirectoryW(root.c_str(), nullptr);
+            CreateDirectoryW((root + L"\\Kerja").c_str(), nullptr);
+            CreateDirectoryW(deep.c_str(), nullptr);
+            CreateDirectoryW((root + L"\\node_modules").c_str(), nullptr);
+            for (const std::wstring& f : {deep + L"\\Laporan Keuangan.xlsx", root + L"\\laporan-lama.docx", root + L"\\foto liburan.jpg",
+                                          root + L"\\node_modules\\laporan.js"}) {
+                HANDLE h = CreateFileW(f.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+                if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+            }
+            spot::FileSearch fs;
+            const auto hits = fs.RunForTest({root}, L"laporan");
+            bool sawXlsx = false, sawDocx = false, sawModules = false;
+            for (const auto& h : hits) {
+                if (h.name == L"Laporan Keuangan.xlsx") sawXlsx = true;
+                if (h.name == L"laporan-lama.docx") sawDocx = true;
+                if (h.path.find(L"node_modules") != std::wstring::npos) sawModules = true;
+            }
+            t.Check(sawXlsx && sawDocx && !sawModules && fs.RunForTest({root}, L"zzzz").empty(),
+                    L"Spotlight: finds files by name in folders, skips node_modules (" + std::to_wstring(hits.size()) + L" found)");
+            DeleteTree(root);
+            if (launcher_) {
+                const auto rows = launcher_->RowsForTest(L"10 km");
+                const auto rows2 = launcher_->RowsForTest(L"bluetooth");
+                const bool ok = !rows.empty() && rows[0] == L"convert:= 6.21 mi" &&
+                                std::find(rows2.begin(), rows2.end(), mc::T(L"place:Bluetooth & perangkat", L"place:Bluetooth & devices")) != rows2.end() &&
+                                rows2.back().rfind(L"web:", 0) == 0;
+                t.Check(ok, L"Spotlight: the search lists conversions and settings with the apps");
+                launcher_->RowsForTest(L"");
+            }
         }
         // 21. Memory: a closed panel gives its buffers back and gets them again when it opens;
         //     the trim runs and never grows the working set.
@@ -2465,6 +2514,10 @@ void App::SnapshotStep() {
         if (banner_) banner_->Show(false);
     }
     if (st == L"logomenu" && bar_) click(bar_.get(), 20, MenuBarHeight() / bar_->Scale() / 2);
+    if ((st == L"spotlight-settings" || st == L"spotlight-convert") && launcher_) {
+        launcher_->Open(false);
+        for (wchar_t c : std::wstring(st == L"spotlight-settings" ? L"blue" : L"10 km")) PostMessageW(launcher_->Hwnd(), WM_CHAR, c, 0);
+    }
     if (st == L"launcher-search" && launcher_) {
         launcher_->Open(false);
         for (wchar_t c : std::wstring(L"no")) PostMessageW(launcher_->Hwnd(), WM_CHAR, c, 0);
