@@ -69,6 +69,7 @@ const UINT_PTR kTimerTrim = 12;
 const UINT_PTR kTimerShotSave = 13; // no shot file came: save the clipboard picture
 const UINT_PTR kTimerFocus = 14; // next Focus change (end time or Sleep schedule)
 const UINT_PTR kTimerWall = 15;  // next dynamic wallpaper picture
+const UINT_PTR kTimerCal = 16;   // read the calendar links again (every 30 minutes)
 const double kShotKeyWindow = 25.0; // seconds after a screenshot key in which a new clipboard picture counts
 const UINT kTrimAfterStartMs = 45000, kReleaseSoonAfterLockMs = 20000; // panels let go 15 s after closing
 const UINT kUpdateFirstMs = 30000, kUpdateEveryMs = 6 * 3600 * 1000;
@@ -294,7 +295,7 @@ std::vector<bt::Device> TestDevices() {
 const wchar_t* kSnapStages[] = {L"desktop",        L"controlcenter",  L"calendar",       L"calendar-open",  L"logomenu",       L"appmenu",        L"launcher-search", L"spotlight-settings", L"spotlight-convert", L"launcher-chrome",
                                 L"launcher-grid",  L"settings-modules", L"settings-look", L"settings-dock",  L"settings-notify", L"settings-winanim",
                                 L"settings-system", L"settings-about", L"banner",        L"alert",          L"intro-hello",
-                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"switcher", L"quicklook-image", L"quicklook-text", L"livetext", L"shot-thumb", L"clip", L"focus", L"wallpaper", L"settings-wallpaper", L"settings-corners", L"island", L"island-player", L"island-device", L"island-power", L"bar-stats", L"bar-privacy", L"island-camera", L"stage", L"widgets", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
+                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"switcher", L"quicklook-image", L"quicklook-text", L"livetext", L"shot-thumb", L"clip", L"focus", L"wallpaper", L"settings-wallpaper", L"settings-corners", L"island", L"island-player", L"island-device", L"island-power", L"bar-stats", L"bar-privacy", L"island-camera", L"calendar-events", L"stage", L"widgets", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
 
 const wchar_t* kPhaseNames[6] = {L"Dock: pointer sweeps (magnify)", L"Control Center + calendar open/close",
                                  L"Launcher grid: page slides",     L"Settings: page and module changes",
@@ -704,6 +705,14 @@ void App::ApplyModules() {
     media::SetNotifyWindow(hwnd_);
     // The menu bar's music icon needs to know when something plays.
     media::Background((cfg_.modMenuBar && cfg_.showNowPlaying) || (cfg_.widgets && cfg_.widgetMusic) || cfg_.island);
+    // Calendar links: read now and every 30 minutes; nothing at all without one.
+    if (!g_test.on && !g_snap.on) {
+        std::vector<std::wstring> links;
+        if (!cfg_.calLink.empty()) links.push_back(cfg_.calLink);
+        calFeed_.Set(links, cfg_.calHolidays ? ical::HolidaysUrl(mc::Indonesian()) : L"", hwnd_);
+        if (CalendarLinked()) SetTimer(hwnd_, kTimerCal, 30 * 60 * 1000, nullptr);
+        else KillTimer(hwnd_, kTimerCal);
+    }
     // Dynamic Island: made when it is turned on, gone when it is turned off.
     if (cfg_.island && !island_) {
         island_ = std::make_unique<Island>();
@@ -1881,6 +1890,44 @@ void App::SelfTestStep() {
                     L"Camera and microphone: app names, in use or not, the dot and the island");
         }
 
+        // 38. Calendar links: events read from iCal text (UTC, all-day, weekly on two days, yearly,
+        //     a skipped date, folded lines), and the calendar lists the chosen day's events.
+        {
+            const std::string ics =
+                "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:20270104T020000Z\r\nDTEND:20270104T030000Z\r\nSUMMARY:Design re\r\n view\r\nEND:VEVENT\r\n"
+                "BEGIN:VEVENT\r\nDTSTART;VALUE=DATE:20270117\r\nDTEND;VALUE=DATE:20270118\r\nSUMMARY:Isra Mi'raj\r\nEND:VEVENT\r\n"
+                "BEGIN:VEVENT\r\nDTSTART;TZID=Asia/Jakarta:20270104T090000\r\nDTEND;TZID=Asia/Jakarta:20270104T093000\r\n"
+                "RRULE:FREQ=WEEKLY;BYDAY=MO,WE;COUNT=4\r\nEXDATE;TZID=Asia/Jakarta:20270106T090000\r\nSUMMARY:Gym\r\n"
+                "BEGIN:VALARM\r\nSUMMARY:not this\r\nEND:VALARM\r\nEND:VEVENT\r\n"
+                "BEGIN:VEVENT\r\nDTSTART;VALUE=DATE:20200214\r\nRRULE:FREQ=YEARLY\r\nSUMMARY:Anniversary\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+            tm a = {}, b = {};
+            a.tm_year = 126, a.tm_mon = 11, a.tm_mday = 1, a.tm_isdst = -1;
+            b.tm_year = 127, b.tm_mon = 2, b.tm_mday = 1, b.tm_isdst = -1;
+            const auto evs = ical::Parse(ics, mktime(&a), mktime(&b));
+            int review = 0, holiday = 0, gym = 0, anniv = 0;
+            for (const auto& e : evs) {
+                if (e.title == L"Design review" && e.end - e.start == 3600) ++review;
+                if (e.title == L"Isra Mi'raj" && e.allDay) ++holiday;
+                if (e.title == L"Gym") ++gym;
+                if (e.title == L"Anniversary") ++anniv;
+            }
+            bool panel = true;
+            if (cal_) {
+                const bool keep = cfg_.calHolidays;
+                cfg_.calHolidays = true;
+                calFeed_.SetForTest(TestEvents());
+                SYSTEMTIME s;
+                GetLocalTime(&s);
+                cal_->SelectDayForTest(s.wYear, s.wMonth, s.wDay);
+                panel = cal_->EventsShownForTest() == 4;
+                calFeed_.SetForTest({});
+                cfg_.calHolidays = keep;
+            }
+            // Gym: Mon 4, Wed 6 (skipped), Mon 11, Wed 13 = 3 shown of COUNT 4.
+            t.Check(review == 1 && holiday == 1 && gym == 3 && anniv == 1 && panel,
+                    L"Calendar links: iCal events read (time zones, all-day, repeats, skipped days) and the day's events listed");
+        }
+
         // 28. Window tiling: halves, quarters and fill leave an even margin; Center keeps the size;
         //     a window tiled and then sent back gets its own size again.
         {
@@ -2442,6 +2489,26 @@ void App::OnUpdate() {
     }
     // A regular check that found nothing new, or couldn't reach GitHub, stays quiet.
     if (s.phase == update::Phase::UpToDate || s.phase == update::Phase::Failed) u.Dismiss();
+}
+
+// A day of made-up events around today, for the self-test and the snapshots.
+std::vector<ical::Event> App::TestEvents() {
+    SYSTEMTIME s;
+    GetLocalTime(&s);
+    tm d = {};
+    d.tm_year = s.wYear - 1900, d.tm_mon = s.wMonth - 1, d.tm_mday = s.wDay, d.tm_isdst = -1;
+    const time_t midnight = mktime(&d);
+    auto ev = [&](int dayOffset, int hour, int minutes, int length, const wchar_t* title, bool allDay = false, bool holiday = false) {
+        ical::Event e;
+        e.start = midnight + dayOffset * 86400 + (hour * 60 + minutes) * 60;
+        e.end = allDay ? e.start + 86400 : e.start + length * 60;
+        e.allDay = allDay;
+        e.holiday = holiday;
+        e.title = title;
+        return e;
+    };
+    return {ev(0, 9, 30, 30, L"Stand-up"), ev(0, 13, 0, 60, L"Lunch with Rina"), ev(0, 16, 0, 45, L"Review MacClone build"),
+            ev(0, 0, 0, 0, L"Mom's birthday", true), ev(3, 0, 0, 0, L"Public holiday", true, true), ev(5, 19, 0, 120, L"Futsal")};
 }
 
 void App::OnPrivacy() {
@@ -3189,6 +3256,9 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
     case WM_MC_PRIVACY:
         OnPrivacy();
         return 0;
+    case WM_MC_CALENDAR:
+        if (cal_) cal_->Refresh();
+        return 0;
     case WM_DEVICECHANGE:
         // A device came or went (headphones connecting are one): read the Bluetooth list again.
         if (w == DBT_DEVNODES_CHANGED || w == DBT_DEVICEARRIVAL || w == DBT_DEVICEREMOVECOMPLETE) bt::Refresh();
@@ -3245,6 +3315,8 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
             CheckFocus();
         } else if (w == kTimerWall) {
             ApplyDynamicWallpaper();
+        } else if (w == kTimerCal) {
+            calFeed_.Refresh();
         } else if (w == kTimerShotSave) {
             SavePendingShot();
         } else if (w == kTimerTrim) {
@@ -3305,6 +3377,7 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
             OnPowerChanged();
             CheckFocus(); // a Focus may have ended, or the night begun, while the PC slept
             ApplyDynamicWallpaper();
+            calFeed_.Refresh();
             Woke(L"sleep");
         }
         return TRUE;
@@ -3779,6 +3852,11 @@ void App::SnapshotStep() {
         ApplyConfig();
     }
     if (st == L"controlcenter" || st == L"light-controlcenter") ToggleControlCenter();
+    if (st == L"calendar-events") {
+        cfg_.calHolidays = true;
+        calFeed_.SetForTest(TestEvents());
+        ToggleCalendar();
+    }
     if (st == L"calendar" || st == L"calendar-open") {
         notices_.clear();
         Notify(L"Design review", L"Starts in 10 minutes in room 3.");

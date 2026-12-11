@@ -4,6 +4,7 @@
 #include "imm.h"
 #include "menu.h"
 #include "privacy.h"
+#include "ical.h"
 
 #include <memory>
 
@@ -181,6 +182,9 @@ public:
     DeviceHud* Hud() { return deviceHud_.get(); }
     Island* GetIsland() { return island_.get(); }
     void OnPrivacy();
+    static std::vector<ical::Event> TestEvents();
+    ical::Feed& CalFeed() { return calFeed_; }
+    bool CalendarLinked() const { return !cfg_.calLink.empty() || cfg_.calHolidays; }
 
     // The glass needs to know which screen areas it must keep fresh.
     void GlassChanged() { glassDirty_ = true; }
@@ -316,6 +320,7 @@ private:
     std::unique_ptr<DeviceHud> deviceHud_;
     std::unique_ptr<Island> island_;
     std::vector<privacy::User> privacyWas_;
+    ical::Feed calFeed_;
     std::vector<Notice> notices_;
 };
 

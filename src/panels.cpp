@@ -916,7 +916,9 @@ const wchar_t* kDayFullEn[] = {L"Sunday", L"Monday", L"Tuesday", L"Wednesday", L
 const wchar_t* kDayShortId[] = {L"Min", L"Sen", L"Sel", L"Rab", L"Kam", L"Jum", L"Sab"};
 const wchar_t* kDayShortEn[] = {L"Sun", L"Mon", L"Tue", L"Wed", L"Thu", L"Fri", L"Sat"};
 
-enum : int { kCalPrev = 1, kCalNext = 2, kCalToday = 3, kCalClear = 4, kCalSettings = 5, kCalLess = 6, kCalGroup0 = 100, kCalGroupClear0 = 200 };
+enum : int { kCalPrev = 1, kCalNext = 2, kCalToday = 3, kCalClear = 4, kCalSettings = 5, kCalLess = 6, kCalGroup0 = 100, kCalGroupClear0 = 200,
+             kCalDay0 = 400 };
+const int kCalMaxEvents = 5;
 
 // 0 = Sunday.
 int DayOfWeek(int y, int m, int d) {
@@ -949,6 +951,18 @@ void CalendarPanel::OnOpen() {
     GetLocalTime(&st);
     year_ = st.wYear;
     month_ = st.wMonth;
+    selY_ = st.wYear, selM_ = st.wMonth, selD_ = st.wDay;
+}
+
+std::vector<ical::Event> CalendarPanel::SelectedEvents() const {
+    if (!App::Get().CalendarLinked()) return {};
+    return App::Get().CalFeed().Day(selY_, selM_, selD_);
+}
+
+float CalendarPanel::EventsH() const {
+    if (!App::Get().CalendarLinked()) return 0;
+    const size_t n = std::min<size_t>(SelectedEvents().size(), kCalMaxEvents);
+    return 28 + std::max<size_t>(n, 1) * 24 + 12;
 }
 
 void CalendarPanel::Refresh() {
@@ -956,7 +970,7 @@ void CalendarPanel::Refresh() {
 }
 
 float CalendarPanel::PanelH() {
-    return 14 + 44 + 10 + 34 + 24 + 6 * 34 + 14 + 30 + Notices(nullptr, D2D1::RectF(0, 0, 272, 0), 0) + 8 + 30 + 8;
+    return 14 + 44 + 10 + 34 + 24 + 6 * 34 + 14 + EventsH() + 30 + Notices(nullptr, D2D1::RectF(0, 0, 272, 0), 0) + 8 + 30 + 8;
 }
 
 std::vector<NoticeGroup> CalendarPanel::Groups() {
@@ -1139,6 +1153,7 @@ void CalendarPanel::DrawUI(ID2D1DeviceContext* dc) {
     y += 24;
 
     // Days.
+    const bool linked = App::Get().CalendarLinked();
     {
         const int lead = (DayOfWeek(year_, month_, 1) - first + 7) % 7;
         const int days = DaysIn(year_, month_);
@@ -1158,17 +1173,67 @@ void CalendarPanel::DrawUI(ID2D1DeviceContext* dc) {
             const float cx = p.left + col * cw + cw / 2, cy = y + row * 34 + 17;
             const bool isToday = inMonth && day == now.wDay && month_ == now.wMonth && year_ == now.wYear;
             const int dow = (first + col) % 7;
-            D2D1_COLOR_F c = inMonth ? (dow == 0 ? Alpha(th.danger, 0.9f) : th.text) : th.text3;
+            bool holiday = false, events = false;
+            if (inMonth && linked) {
+                for (const ical::Event& e : App::Get().CalFeed().Day(year_, month_, day)) (e.holiday ? holiday : events) = true;
+            }
+            D2D1_COLOR_F c = inMonth ? ((dow == 0 || holiday) ? Alpha(th.danger, 0.9f) : th.text) : th.text3;
+            const bool selected = linked && inMonth && day == selD_ && month_ == selM_ && year_ == selY_;
+            if (inMonth && linked) {
+                HitArea(kCalDay0 + day, D2D1::RectF(cx - 16, cy - 16, cx + 16, cy + 16));
+                if (selected && !isToday) FillCircle(dc, cx, cy, 14, Alpha(th.accent, 0.22f));
+                else if (Hover(kCalDay0 + day) && !isToday) FillCircle(dc, cx, cy, 14, th.hover);
+            }
             if (isToday) {
                 FillCircle(dc, cx, cy, 14, th.accent);
                 c = th.onAccent;
             }
+            if (events || holiday)
+                FillCircle(dc, cx, cy + 11.5f, 1.8f, isToday ? th.onAccent : holiday && !events ? Alpha(th.danger, 0.9f) : th.text2);
             Text(dc, std::to_wstring(day), D2D1::RectF(cx - 16, cy - 10, cx + 16, cy + 10), 13.0f, c, ui::kCenter,
                  isToday ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_NORMAL);
         }
     }
     y += 6 * 34 + 14;
     dc->FillRectangle(D2D1::RectF(p.left, y - 7, p.right, y - 6.5f), Gfx::Get().Brush(th.separator));
+
+    // The chosen day's events, from the calendar links.
+    if (linked) {
+        const bool isToday = selD_ == now.wDay && selM_ == now.wMonth && selY_ == now.wYear;
+        std::wstring head = isToday ? mc::T(L"Hari ini", L"Today")
+                                    : (id ? std::to_wstring(selD_) + L" " + kMonthsId[selM_ - 1]
+                                          : std::wstring(kMonthsEn[selM_ - 1]) + L" " + std::to_wstring(selD_));
+        Text(dc, head, D2D1::RectF(p.left + 2, y, p.right, y + 24), 13.5f, th.text, ui::kLeft, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        y += 28;
+        const auto evs = SelectedEvents();
+        if (evs.empty()) {
+            Text(dc, App::Get().CalFeed().Busy() ? mc::T(L"Memuat…", L"Loading…") : mc::T(L"Tidak ada acara", L"No events"),
+                 D2D1::RectF(p.left + 2, y, p.right, y + 22), 12.5f, th.text3);
+            y += 24;
+        }
+        for (size_t i = 0; i < evs.size() && i < static_cast<size_t>(kCalMaxEvents); ++i) {
+            const ical::Event& e = evs[i];
+            const D2D1_COLOR_F bar = e.holiday ? th.danger : th.accent;
+            FillRR(dc, D2D1::RectF(p.left + 2, y + 3, p.left + 5, y + 19), 1.5f, bar);
+            std::wstring when;
+            if (e.allDay) {
+                when = mc::T(L"Sepanjang hari", L"All day");
+            } else {
+                tm l;
+                localtime_s(&l, &e.start);
+                wchar_t b[16];
+                if (App::Get().Cfg().clock24) swprintf(b, 16, L"%02d:%02d", l.tm_hour, l.tm_min);
+                else swprintf(b, 16, L"%d:%02d %ls", (l.tm_hour + 11) % 12 + 1, l.tm_min, l.tm_hour < 12 ? L"AM" : L"PM");
+                when = b;
+            }
+            const float tw = 84;
+            Text(dc, when, D2D1::RectF(p.left + 12, y, p.left + 12 + tw, y + 22), 12.0f, th.text2);
+            Text(dc, e.title, D2D1::RectF(p.left + 14 + tw, y, p.right, y + 22), 12.5f, th.text);
+            y += 24;
+        }
+        y += 12;
+        dc->FillRectangle(D2D1::RectF(p.left, y - 7, p.right, y - 6.5f), Gfx::Get().Brush(th.separator));
+    }
 
     // Notifications (MacClone's own notices; Windows doesn't let other apps read its notifications).
     {
@@ -1215,6 +1280,12 @@ void CalendarPanel::OnClick(int id) {
         sys::OpenSettingsPage(L"ms-settings:dateandtime");
         return;
     default: {
+        if (id > kCalDay0 && id <= kCalDay0 + 31) {
+            selY_ = year_, selM_ = month_, selD_ = id - kCalDay0;
+            Resize();
+            Repaint();
+            return;
+        }
         const auto groups = Groups();
         if (id >= kCalGroup0 && id < kCalGroup0 + static_cast<int>(groups.size())) {
             const NoticeGroup& g = groups[id - kCalGroup0];

@@ -111,6 +111,8 @@ protected:
 public:
     // Self-test: how the list looks now (groups shown, the one opened) and a click on a group.
     size_t GroupsShownForTest() { return Groups().size(); }
+    void SelectDayForTest(int y, int m, int d) { selY_ = y, selM_ = m, selD_ = d, year_ = y, month_ = m; Resize(); }
+    size_t EventsShownForTest() const { return SelectedEvents().size(); }
     const std::wstring& ExpandedForTest() const { return expanded_; }
     void ClickGroupForTest(size_t i) { OnClick(100 + static_cast<int>(i)); }
 
@@ -121,6 +123,9 @@ private:
     std::vector<NoticeGroup> Groups();
     ID2D1Bitmap1* GroupIcon(const NoticeGroup& g);
     int year_ = 2026, month_ = 1; // month shown, 1..12
+    int selY_ = 2026, selM_ = 1, selD_ = 1; // the day whose events show
+    std::vector<ical::Event> SelectedEvents() const;
+    float EventsH() const;
     std::wstring expanded_;       // the app whose notices are spread out ("" none)
     struct Icon {
         ComPtr<ID2D1Bitmap1> bmp;

@@ -1087,6 +1087,31 @@ void SettingsWindow::PageMenuBar(ID2D1DeviceContext* dc) {
     ToggleRow(dc, kIdW + 26, mc::T(L"CPU dan RAM", L"CPU and memory"), mc::T(L"Klik untuk detail dan app yang paling berat", L"Click for details and the heaviest apps"), c.barStats);
     if (c.barStats) ToggleRow(dc, kIdW + 27, mc::T(L"Kecepatan internet", L"Network speed"), L"", c.barStatsNet);
     ToggleRow(dc, kIdW + 23, mc::T(L"Musik yang diputar", L"Now Playing"), mc::T(L"Muncul saat ada musik, klik untuk kontrol", L"Shows while music plays; click for controls"), c.showNowPlaying);
+    Heading(dc, mc::T(L"Kalender", L"Calendar"));
+    ToggleRow(dc, kIdW + 40, mc::T(L"Hari libur Indonesia", L"Indonesian holidays"),
+              mc::T(L"Diambil dari kalender libur publik Google", L"From Google's public holiday calendar"), c.calHolidays);
+    {
+        std::wstring host;
+        if (!c.calLink.empty()) {
+            const size_t a = c.calLink.find(L"://");
+            host = c.calLink.substr(a == std::wstring::npos ? 0 : a + 3);
+            host = host.substr(0, host.find(L'/'));
+        }
+        const std::wstring label = host.empty() ? mc::T(L"Link kalender (iCal)", L"Calendar link (iCal)") : mc::T(L"Tersambung: ", L"Linked: ") + host;
+        if (ButtonRow(dc, kIdW + 41, label, host.empty() ? mc::T(L"Tempel link", L"Paste link") : mc::T(L"Hapus", L"Remove"), true)) {
+            if (host.empty()) PasteCalendarLink();
+            else {
+                c.calLink.clear();
+                changed_ = true;
+                PostMessageW(hwnd_, kMsgApply, 0, 0);
+            }
+        }
+        const std::wstring err = App::Get().CalFeed().LastError();
+        if (!calNote_.empty()) Note(dc, calNote_);
+        else if (!host.empty() && !err.empty()) Note(dc, err);
+        else Note(dc, mc::T(L"Salin “alamat rahasia format iCal” dari Google Calendar (Setelan kalender), Outlook atau iCloud, lalu tekan Tempel link. Acaranya muncul saat kamu klik jam.",
+                            L"Copy the “Secret address in iCal format” from Google Calendar (the calendar's settings), Outlook or iCloud, then press Paste link. Events show when you click the clock."));
+    }
     Heading(dc, mc::T(L"Ikon app lain", L"Other apps' icons"));
     ToggleRow(dc, kIdW + 30, mc::T(L"Tampilkan ikon tray app lain (uji coba)", L"Show other apps' tray icons (experimental)"),
               mc::T(L"Ikon di samping jam Windows pindah ke menu bar. Alt+klik ikon untuk menyembunyikannya di balik panah.",
@@ -1376,6 +1401,34 @@ void SettingsWindow::PickGif() {
     App::Get().Cfg().dockGif = p;
     App::Get().Cfg().dockBg = 1;
     Changed();
+}
+
+void SettingsWindow::PasteCalendarLink() {
+    std::wstring text;
+    if (OpenClipboard(hwnd_)) {
+        if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) {
+            if (const wchar_t* p = static_cast<const wchar_t*>(GlobalLock(h))) {
+                text = p;
+                GlobalUnlock(h);
+            }
+        }
+        CloseClipboard();
+    }
+    while (!text.empty() && iswspace(text.back())) text.pop_back();
+    while (!text.empty() && iswspace(text.front())) text.erase(text.begin());
+    if (text.rfind(L"webcal://", 0) == 0) text = L"https://" + text.substr(9);
+    if (text.rfind(L"https://", 0) != 0 || text.find(L' ') != std::wstring::npos || text.size() > 2000) {
+        calNote_ = mc::T(L"Di clipboard belum ada link kalender (harus diawali https:// atau webcal://).",
+                         L"There's no calendar link on the clipboard (it should start with https:// or webcal://).");
+        Repaint();
+        return;
+    }
+    calNote_.clear();
+    Config& c = App::Get().Cfg();
+    c.calLink = text;
+    changed_ = true;
+    PostMessageW(hwnd_, kMsgApply, 0, 0);
+    Repaint();
 }
 
 void SettingsWindow::PickWallFolder() {

@@ -234,6 +234,8 @@ void Config::Load() {
     sleepTo = Clampi(ReadInt(path, L"Focus", L"SleepTo", 7 * 60), 0, 1439);
     dynWall = Clampi(ReadInt(path, L"Wallpaper", L"Dynamic", 0), 0, 2);
     dynWallFolder = ReadStr(path, L"Wallpaper", L"Folder", L"");
+    calLink = ReadStr(path, L"Calendar", L"Link", L"");
+    calHolidays = ReadBool(path, L"Calendar", L"Holidays", false);
     dynWallBefore = ReadStr(path, L"Wallpaper", L"Before", L"");
     widgets = ReadBool(path, L"Widgets", L"On", true);
     widgetsLeft = ReadBool(path, L"Widgets", L"Left", false);
@@ -390,6 +392,8 @@ bool Config::Save() const {
     WriteInt(ini, L"Focus", L"SleepTo", sleepTo);
     WriteInt(ini, L"Wallpaper", L"Dynamic", dynWall);
     WriteStr(ini, L"Wallpaper", L"Folder", dynWallFolder);
+    WriteStr(ini, L"Calendar", L"Link", calLink);
+    WriteBool(ini, L"Calendar", L"Holidays", calHolidays);
     WriteStr(ini, L"Wallpaper", L"Before", dynWallBefore);
     WriteBool(ini, L"Widgets", L"On", widgets);
     WriteBool(ini, L"Widgets", L"Left", widgetsLeft);

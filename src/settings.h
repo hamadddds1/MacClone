@@ -32,6 +32,8 @@ private:
     void Changed() { changed_ = true; }
     void OpenFontMenu();
     void PickWallFolder();
+    void PasteCalendarLink();
+    std::wstring calNote_;
     void OpenCornerMenu(int corner);
 
     void DrawSidebar(ID2D1DeviceContext* dc);

@@ -103,6 +103,8 @@ struct Config {
     // dynWallBefore is the wallpaper that was up before, put back when it is turned off.
     int dynWall = 0;
     std::wstring dynWallFolder;
+    std::wstring calLink;        // a calendar's iCal (.ics) link, shown in the menu bar calendar
+    bool calHolidays = false;    // Indonesian public holidays in the calendar
     std::wstring dynWallBefore;
     bool shotThumb = true;       // a small picture of each new screenshot slides into the corner
     bool liveText = true;        // Win+Shift+T: drag over the screen to copy the text in it
