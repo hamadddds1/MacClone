@@ -316,12 +316,12 @@ void ControlCenter::DrawMain(ID2D1DeviceContext* dc, const D2D1_RECT_F& p) {
         mediaui::DrawArt(dc, art_, art, 9);
         const float x0 = art.right + 12;
         const float ctl = t.right - 100;
-        // The pop-out button opens the floating player.
+        // The pop-out button opens the music popup.
         const D2D1_RECT_F pop = D2D1::RectF(t.right - 30, t.top + 6, t.right - 8, t.top + 28);
         HitArea(kCcPlayer, pop);
         if (Hover(kCcPlayer)) FillCircle(dc, (pop.left + pop.right) / 2, (pop.top + pop.bottom) / 2, 11, th.hover);
         {
-            const D2D1_COLOR_F c = App::Get().PlayerOpen() ? th.accent : th.text2;
+            const D2D1_COLOR_F c = th.text2;
             const float cx = (pop.left + pop.right) / 2, cy = (pop.top + pop.bottom) / 2;
             StrokeRR(dc, D2D1::RectF(cx - 6, cy - 5, cx + 6, cy + 5), 2.5f, c, 1.3f);
             FillRR(dc, D2D1::RectF(cx + 0.5f, cy + 0.5f, cx + 4.5f, cy + 3.5f), 1, c);
@@ -539,7 +539,7 @@ void ControlCenter::OnClick(int id) {
         return;
     case kCcPlayer:
         Close();
-        App::Get().TogglePlayer();
+        App::Get().ToggleMusic(true);
         return;
     case kCcDisplayMore:
         Close();
@@ -829,4 +829,129 @@ bool CalendarPanel::OnKey(WPARAM vk) {
         return true;
     }
     return Panel::OnKey(vk);
+}
+
+// ---------------------------------------------------------------------------------------------
+// MusicPanel
+
+namespace {
+enum : int { kMpPrev = 1, kMpPlay = 2, kMpNext = 3, kMpSeek = 4, kMpArt = 5, kMpPress = 6 };
+
+D2D1_RECT_F Grown(const D2D1_RECT_F& r, float k) {
+    const float cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2, hw = (r.right - r.left) / 2 * k, hh = (r.bottom - r.top) / 2 * k;
+    return D2D1::RectF(cx - hw, cy - hh, cx + hw, cy + hh);
+}
+} // namespace
+
+bool MusicPanel::Create() { return CreatePanel(L"MacClone.Music", L"MacClone Music"); }
+
+void MusicPanel::OnOpen() {
+    seekPreview_ = -1;
+    media::Refresh();
+}
+
+bool MusicPanel::ExtraAnimating() { return IsOpen() && moving_; }
+
+void MusicPanel::OnClick(int id) {
+    switch (id) {
+    case kMpPrev: media::Send(media::Command::Prev); break;
+    case kMpPlay:
+        media::Send(media::Command::PlayPause);
+        if (!App::Get().Cfg().reduceMotion) SetSpring(kMpPress, 0.82f);
+        break;
+    case kMpNext: media::Send(media::Command::Next); break;
+    }
+    Repaint();
+}
+
+void MusicPanel::OnSlide(int id, float t, bool done) {
+    if (id != kMpSeek) return;
+    const media::NowPlaying n = media::Current();
+    if (!n.canSeek || n.duration <= 0) return;
+    seekPreview_ = done ? -1 : mc::Clamp(t, 0, 1);
+    if (done) media::Seek(mc::Clamp(t, 0, 1) * n.duration);
+    Repaint();
+}
+
+void MusicPanel::DrawUI(ID2D1DeviceContext* dc) {
+    moving_ = false;
+    DrawPanelGlass(dc);
+    const auto& th = Th();
+    const D2D1_RECT_F pr = PanelRect();
+    const D2D1_RECT_F p = Inset(pr, 16, 16);
+    const media::NowPlaying n = media::Current();
+    media::Touch();
+    art_.Update(dc);
+    const D2D1_COLOR_F tint = art_.bmp ? art_.tint : th.accent;
+
+    // A faint wash of the album's color, so the popup takes on the song's mood.
+    if (auto wash = Gradient(dc, D2D1::Point2F(pr.left, pr.top), D2D1::Point2F(pr.right, pr.bottom), Alpha(tint, th.dark ? 0.16f : 0.12f),
+                             Alpha(tint, 0.0f)))
+        dc->FillRoundedRectangle(D2D1::RoundedRect(pr, 16, 16), wash.Get());
+
+    // Album art. Like the Mac's, it sits a little smaller while paused and springs up on play.
+    const float as = 64;
+    const float k = Spring(kMpArt, n.playing ? 1.0f : 0.9f, 14.0f, 0.62f);
+    if (std::abs(k - (n.playing ? 1.0f : 0.9f)) > 0.002f) moving_ = true;
+    const D2D1_RECT_F art = Grown(D2D1::RectF(p.left, p.top, p.left + as, p.top + as), k);
+    glass::Glass::DrawShadow(dc, art, 10, 8 * k, th.dark ? 0.40f : 0.18f);
+    mediaui::DrawArt(dc, art_, art, 10);
+
+    // Song, artist and the app it plays in.
+    const float x0 = p.left + as + 14;
+    const std::wstring title = n.has ? (n.title.empty() ? mc::T(L"Lagu tanpa judul", L"Unknown song") : n.title)
+                                     : mc::T(L"Tidak Ada yang Diputar", L"Not Playing");
+    const std::wstring sub = n.has ? (n.artist.empty() ? n.album : n.artist) : mc::T(L"Putar musik di app apa saja", L"Play music in any app");
+    Text(dc, title, D2D1::RectF(x0, p.top + 2, p.right, p.top + 22), 14.0f, th.text, kLeft, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    Text(dc, sub, D2D1::RectF(x0, p.top + 22, p.right, p.top + 40), 12.5f, th.text2);
+    if (n.has) {
+        // Little bars that dance while it plays, then the app's name.
+        if (bars_.Step(FrameDt(), FrameTime(), n.playing, false)) moving_ = true;
+        mediaui::DrawBars(dc, bars_, D2D1::RectF(x0, p.top + 47, x0 + 14, p.top + 59), 3, tint, false);
+        const std::wstring app = mediaui::FriendlyApp(n.app);
+        Text(dc, app, D2D1::RectF(x0 + 20, p.top + 44, p.right, p.top + 62), 11.5f, th.text3);
+    }
+
+    // Where the song is, with the time played and the time left. Drag to jump.
+    const float py = p.top + as + 22;
+    if (n.has && n.duration > 0) {
+        const double pos = seekPreview_ >= 0 ? seekPreview_ * n.duration : n.Position(Gfx::Get().FrameNow());
+        const float frac = mc::Clamp(static_cast<float>(pos / n.duration), 0, 1);
+        const D2D1_RECT_F track = D2D1::RectF(p.left, py - 2, p.right, py + 2);
+        const bool sh = n.canSeek && HitArea(kMpSeek, D2D1::RectF(p.left - 4, py - 9, p.right + 4, py + 9), true);
+        const float grow = Anim(kMpSeek, sh || seekPreview_ >= 0 ? 1.0f : 0.0f, 16.0f);
+        const D2D1_RECT_F t2 = Inset(track, 0, -1.2f * grow);
+        FillRR(dc, t2, 4, th.dark ? Rgba(255, 255, 255, 0.16f) : Rgba(0, 0, 0, 0.12f));
+        FillRR(dc, D2D1::RectF(t2.left, t2.top, t2.left + (t2.right - t2.left) * frac, t2.bottom), 4, Alpha(th.text, 0.8f));
+        if (grow > 0.01f) FillCircle(dc, t2.left + (t2.right - t2.left) * frac, py, 5.5f * grow, th.text);
+        Text(dc, mediaui::Clock(pos), D2D1::RectF(p.left, py + 5, p.left + 80, py + 20), 10.5f, th.text3, kLeft);
+        Text(dc, L"-" + mediaui::Clock(n.duration - pos), D2D1::RectF(p.right - 80, py + 5, p.right, py + 20), 10.5f, th.text3, kRight);
+        if (n.playing) moving_ = true;
+    } else {
+        FillRR(dc, D2D1::RectF(p.left, py - 2, p.right, py + 2), 4, th.dark ? Rgba(255, 255, 255, 0.10f) : Rgba(0, 0, 0, 0.07f));
+    }
+
+    // Back, play or pause, next.
+    const float cy = p.bottom - 14, cx = (p.left + p.right) / 2;
+    const int ids[3] = {kMpPrev, kMpPlay, kMpNext};
+    const float xs[3] = {cx - 58, cx, cx + 58};
+    const float press = Spring(kMpPress, 1.0f, 22.0f, 0.5f);
+    if (press < 0.995f) moving_ = true;
+    for (int i = 0; i < 3; ++i) {
+        const float r = i == 1 ? 18.0f : 15.0f;
+        const D2D1_RECT_F hb = D2D1::RectF(xs[i] - r, cy - r, xs[i] + r, cy + r);
+        const bool h = HitArea(ids[i], hb);
+        const float hv = Anim(ids[i] + 100, h ? 1.0f : 0.0f, 18.0f);
+        const bool enabled = i == 1 || !n.has || (i == 0 ? n.canPrev : n.canNext);
+        const D2D1_COLOR_F gc = enabled ? th.text : th.text3;
+        if (hv > 0.01f) FillCircle(dc, xs[i], cy, r, Alpha(th.hover, hv));
+        if (i == 1) {
+            const float g = 11.5f * press * (Pressed(ids[i]) ? 0.9f : 1.0f);
+            if (n.playing) GPause(dc, D2D1::RectF(xs[i] - g, cy - g, xs[i] + g, cy + g), gc);
+            else GPlay(dc, D2D1::RectF(xs[i] - g + 2, cy - g, xs[i] + g + 2, cy + g), gc);
+        } else {
+            const float g = (Pressed(ids[i]) ? 8.0f : 9.0f);
+            GNext(dc, D2D1::RectF(xs[i] - g, cy - g, xs[i] + g, cy + g), gc, i == 0);
+        }
+    }
 }

@@ -549,7 +549,8 @@ void App::ApplyModules() {
     if (winanim_) winanim_->ApplyConfig();
     if (!wantAnim) winanim_.reset();
     media::SetNotifyWindow(hwnd_);
-    if (cfg_.miniPlayer && !PlayerOpen()) TogglePlayer();
+    // The menu bar's music icon needs to know when something plays.
+    media::Background(cfg_.modMenuBar && cfg_.showNowPlaying);
 }
 
 void App::ApplyConfig() {
@@ -680,6 +681,7 @@ void App::CloseTransientPanels(Surface* except) {
     if (cc_ && cc_.get() != except) cc_->Close();
     if (cal_ && cal_.get() != except) cal_->Close();
     if (launcher_ && launcher_.get() != except) launcher_->Close();
+    if (music_ && music_.get() != except) music_->Close();
     if (menu_ && menu_.get() != except && menu_->IsOpen()) menu_->Close();
 }
 
@@ -735,19 +737,23 @@ void App::OpenChat() {
     chat_->Open();
 }
 
-void App::TogglePlayer() {
-    if (!player_) {
-        player_ = std::make_unique<PlayerWindow>();
-        if (!player_->Create()) {
-            player_.reset();
+void App::ToggleMusic(bool fromControlCenter) {
+    if (!music_) {
+        music_ = std::make_unique<MusicPanel>();
+        if (!music_->Create()) {
+            music_.reset();
             return;
         }
     }
-    if (player_->IsOpen()) player_->Close();
-    else player_->Open();
+    if (music_->IsOpen()) {
+        music_->Close();
+        return;
+    }
+    CloseTransientPanels(music_.get());
+    music_->OpenAt(bar_ ? bar_->PanelAnchor(fromControlCenter ? 0 : 2) : POINT{monRect_.right - 8, monRect_.top});
 }
 
-bool App::PlayerOpen() const { return player_ && player_->IsOpen(); }
+bool App::MusicOpen() const { return music_ && music_->IsOpen(); }
 
 void App::ShowIntro() {
     if (!intro_) {
@@ -1070,12 +1076,17 @@ void App::SelfTestStep() {
             bt::Device jbl = TestDevices()[2];
             t.Check(bt::Toggle(jbl), L"Bluetooth: a speaker can be connected from the list");
         }
-        // 12. Music: the floating player opens with the song, and play/pause flips at once.
+        // 12. Music: the menu bar's music popup opens with the song, and play/pause flips at once.
         t.lines.push_back(std::wstring(L"INFO  media sessions: ") +
                           (media::Available() ? L"Windows reports what is playing" : L"not available on this PC (Wine or old Windows)"));
         media::SetTestSong(true);
-        if (!PlayerOpen()) TogglePlayer();
-        t.Check(PlayerOpen() && cfg_.miniPlayer, L"floating music player opens and is remembered");
+        if (bar_) bar_->OnMedia();
+        if (!MusicOpen()) ToggleMusic(false);
+        t.Check(MusicOpen(), L"music popup opens under the menu bar");
+        t.Check(mediaui::FriendlyApp(L"Spotify.exe") == L"Spotify" &&
+                    mediaui::FriendlyApp(L"Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic") == L"Media Player" &&
+                    mediaui::FriendlyApp(L"Acme.CoolTunes_1abc!App") == L"CoolTunes",
+                L"music: the app's name reads like people know it");
         const bool was = media::Current().playing;
         media::Send(media::Command::PlayPause);
         const bool flipped = media::Current().playing != was;
@@ -1085,9 +1096,9 @@ void App::SelfTestStep() {
         break;
     }
     default: {
-        if (PlayerOpen()) {
-            player_->Close();
-            t.Check(!cfg_.miniPlayer, L"closing the music player is remembered");
+        if (MusicOpen()) {
+            ToggleMusic(false);
+            t.Check(!MusicOpen(), L"music popup closes from the menu bar icon");
         }
         media::SetTestSong(false);
         if (chat_) {
@@ -1452,7 +1463,8 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
         return TRUE;
     case WM_MC_MEDIA:
         if (cc_) cc_->OnMedia();
-        if (player_) player_->OnMedia();
+        if (music_) music_->OnMedia();
+        if (bar_) bar_->OnMedia();
         return 0;
     case WM_MC_COMMAND:
         switch (w) {
@@ -1942,7 +1954,7 @@ void App::SnapshotStep() {
         if (a->Visible()) a->Show(false);
     if (banner_ && banner_->Visible()) banner_->Show(false);
     if (chat_ && chat_->Visible()) chat_->Show(false);
-    if (PlayerOpen()) player_->Close();
+    if (MusicOpen()) music_->Close();
     if (updateCard_ && updateCard_->Visible()) updateCard_->Show(false);
     if (deviceHud_ && deviceHud_->Visible()) deviceHud_->Show(false);
 
@@ -2011,7 +2023,7 @@ void App::SnapshotStep() {
         if (intro_) intro_->NextStep();
     }
     if (st == L"chat-empty") OpenChat();
-    if ((st == L"player" || st == L"light-player") && !PlayerOpen()) TogglePlayer();
+    if ((st == L"player" || st == L"light-player") && !MusicOpen()) ToggleMusic(false);
     if (st == L"chat-working" || st == L"chat-done" || st == L"chat-activity" || st == L"light-chat") {
         OpenChat();
         if (chat_)

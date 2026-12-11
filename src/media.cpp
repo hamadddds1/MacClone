@@ -136,6 +136,7 @@ Art g_art;
 HWND g_notify = nullptr;
 int g_watchers = 0;
 double g_touchUntil = 0;
+bool g_background = false; // the menu bar shows a music icon: look every 3 seconds
 bool g_refresh = false;
 std::deque<std::pair<Command, double>> g_cmds; // second: seek target (seconds) for Seek
 const Command kSeek = static_cast<Command>(99);
@@ -221,6 +222,7 @@ public:
                 // Poll once a second while someone watches; otherwise sleep until asked.
                 auto ready = [] { return g_refresh || !g_cmds.empty(); };
                 if (g_watchers > 0 || mc::Now() < g_touchUntil) g_cv.wait_for(lock, std::chrono::milliseconds(1000), ready);
+                else if (g_background) g_cv.wait_for(lock, std::chrono::milliseconds(3000), ready);
                 else g_cv.wait(lock, ready);
                 g_refresh = false;
                 cmds.assign(g_cmds.begin(), g_cmds.end());
@@ -515,6 +517,19 @@ void Watch(bool on) {
         g_watchers = std::max(0, g_watchers + (on ? 1 : -1));
         if (on) g_refresh = true;
         StartReader();
+    }
+    g_cv.notify_all();
+}
+
+void Background(bool on) {
+    {
+        std::lock_guard<std::mutex> lock(g_m);
+        if (g_background == on) return;
+        g_background = on;
+        if (on) {
+            g_refresh = true;
+            StartReader();
+        }
     }
     g_cv.notify_all();
 }

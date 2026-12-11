@@ -13,7 +13,7 @@ class CalendarPanel;
 class Launcher;
 class SettingsWindow;
 class ChatWindow;
-class PlayerWindow;
+class MusicPanel;
 class Intro;
 class Banner;
 class Alert;
@@ -76,9 +76,9 @@ public:
     void ToggleLauncher(bool appsGrid = false);
     void OpenSettings(int page = -1);
     void OpenChat();
-    // The floating music controller.
-    void TogglePlayer();
-    bool PlayerOpen() const;
+    // The music popup, under the menu bar's music icon (or under Control Center).
+    void ToggleMusic(bool fromControlCenter);
+    bool MusicOpen() const;
     ChatWindow* Chat() { return chat_.get(); }
     // A screenshot key was pressed (Print Screen, Win+Shift+S): let screen captures see MacClone
     // for a few seconds, with the live glass picture held still meanwhile.
@@ -189,7 +189,7 @@ private:
     std::unique_ptr<Launcher> launcher_;
     std::unique_ptr<SettingsWindow> settings_;
     std::unique_ptr<ChatWindow> chat_;
-    std::unique_ptr<PlayerWindow> player_;
+    std::unique_ptr<MusicPanel> music_; // made the first time it opens
     std::unique_ptr<Intro> intro_;
     std::unique_ptr<Banner> banner_;
     std::vector<std::unique_ptr<Alert>> alerts_;

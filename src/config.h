@@ -64,6 +64,7 @@ struct Config {
     bool showBattery = true;
     bool showWifi = true;
     bool showVolume = true;
+    bool showNowPlaying = true;  // a music icon while something plays; opens the music popup
     bool menuBarGlass = true;    // false: fully see-through like macOS Tahoe
     bool deviceHud = true;       // a card when headphones or other Bluetooth devices connect
 
@@ -77,12 +78,8 @@ struct Config {
     int winAnimEffect = 0;       // 0 genie, 1 scale
     std::vector<std::wstring> winAnimExclude; // exe names, lower case
 
-    // Music: the floating player and its place on screen (pixels, -1 = default spot).
-    bool miniPlayer = false;
     // MacChat: the opencode program picked with "Choose opencode…" (empty: MacChat looks for it).
     std::wstring chatOpencode;
-    int playerX = -1, playerY = -1;
-    bool visualizer = true;      // the player's bars follow what the speakers play
 
     // Software update: look for a new version on GitHub at start and every 6 hours.
     bool updateAutoCheck = true;

@@ -100,14 +100,10 @@ void Config::Load() {
     hideWindowsBanners = ReadBool(path, L"Notifications", L"HideWindowsBanners", false);
     modHotCorners = ReadBool(path, L"Modules", L"HotCorners", false);
     modPerfOverlay = ReadBool(path, L"Modules", L"PerformanceOverlay", false);
-    miniPlayer = ReadBool(path, L"Music", L"MiniPlayer", false);
     chatOpencode = ReadStr(path, L"MacChat", L"Opencode", L"");
     updateAutoCheck = ReadBool(path, L"Update", L"AutoCheck", true);
     updateSkip = ReadStr(path, L"Update", L"Skip", L"");
     updateFeed = ReadStr(path, L"Update", L"Feed", L"");
-    playerX = ReadInt(path, L"Music", L"PlayerX", -1);
-    playerY = ReadInt(path, L"Music", L"PlayerY", -1);
-    visualizer = ReadBool(path, L"Music", L"Visualizer", true);
     {
         const wchar_t* keys[4] = {L"TopLeft", L"TopRight", L"BottomLeft", L"BottomRight"};
         const int defs[4] = {1, 2, 3, 4};
@@ -142,6 +138,7 @@ void Config::Load() {
     showBattery = ReadBool(path, L"MenuBar", L"ShowBattery", true);
     showWifi = ReadBool(path, L"MenuBar", L"ShowWifi", true);
     showVolume = ReadBool(path, L"MenuBar", L"ShowVolume", true);
+    showNowPlaying = ReadBool(path, L"MenuBar", L"ShowNowPlaying", true);
     menuBarGlass = ReadBool(path, L"MenuBar", L"Glass", true);
     deviceHud = ReadBool(path, L"MenuBar", L"DeviceHud", true);
 
@@ -207,14 +204,10 @@ void Config::Save() const {
     WriteBool(path, L"Notifications", L"HideWindowsBanners", hideWindowsBanners);
     WriteBool(path, L"Modules", L"HotCorners", modHotCorners);
     WriteBool(path, L"Modules", L"PerformanceOverlay", modPerfOverlay);
-    WriteBool(path, L"Music", L"MiniPlayer", miniPlayer);
     WriteStr(path, L"MacChat", L"Opencode", chatOpencode);
     WriteBool(path, L"Update", L"AutoCheck", updateAutoCheck);
     WriteStr(path, L"Update", L"Skip", updateSkip);
     WriteStr(path, L"Update", L"Feed", updateFeed);
-    WriteInt(path, L"Music", L"PlayerX", playerX);
-    WriteInt(path, L"Music", L"PlayerY", playerY);
-    WriteBool(path, L"Music", L"Visualizer", visualizer);
     {
         const wchar_t* keys[4] = {L"TopLeft", L"TopRight", L"BottomLeft", L"BottomRight"};
         for (int i = 0; i < 4; ++i) WriteInt(path, L"HotCorners", keys[i], hotCorner[i]);
@@ -248,6 +241,7 @@ void Config::Save() const {
     WriteBool(path, L"MenuBar", L"ShowBattery", showBattery);
     WriteBool(path, L"MenuBar", L"ShowWifi", showWifi);
     WriteBool(path, L"MenuBar", L"ShowVolume", showVolume);
+    WriteBool(path, L"MenuBar", L"ShowNowPlaying", showNowPlaying);
     WriteBool(path, L"MenuBar", L"Glass", menuBarGlass);
     WriteBool(path, L"MenuBar", L"DeviceHud", deviceHud);
 

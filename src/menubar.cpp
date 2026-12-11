@@ -1,4 +1,6 @@
 #include "menubar.h"
+
+#include "media.h"
 #include "bt.h"
 
 #include "apps.h"
@@ -98,7 +100,8 @@ POINT MenuBar::MenuAnchor(int id, float fallbackX) const {
 }
 
 POINT MenuBar::PanelAnchor(int which) const {
-    const D2D1_RECT_F r = which == 0 ? ccRect_ : clockRect_;
+    D2D1_RECT_F r = which == 0 ? ccRect_ : which == 1 ? clockRect_ : musicRect_;
+    if (which == 2 && r.right <= r.left) r = ccRect_;
     return ToScreen(r.right, kBarH);
 }
 
@@ -223,7 +226,8 @@ D2D1_RECT_F Scaled(const D2D1_RECT_F& r, float k) {
     const float cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2, hw = (r.right - r.left) / 2 * k, hh = (r.bottom - r.top) / 2 * k;
     return D2D1::RectF(cx - hw, cy - hh, cx + hw, cy + hh);
 }
-const int kPopVolume = 80001, kPopBattery = 80002, kPopWifi = 80003, kLvlVolume = 80011, kLvlBattery = 80012, kLvlWifi = 80013;
+const int kPopVolume = 80001, kPopBattery = 80002, kPopWifi = 80003, kPopMusic = 80004, kLvlVolume = 80011, kLvlBattery = 80012, kLvlWifi = 80013,
+          kLvlMusic = 80020; // +0..2, one per bar
 } // namespace
 
 LRESULT MenuBar::HandleMore(UINT m, WPARAM w, LPARAM l) {
@@ -352,6 +356,24 @@ void MenuBar::DrawUI(ID2D1DeviceContext* dc) {
         else if (wifiJoining_) GWifiLevel(dc, g, fg, 0, std::fmod(static_cast<float>(FrameTime()) * 0.9f, 1.0f), false);
         else GWifiLevel(dc, g, fg, Spring(kLvlWifi, st.wifiConnected ? static_cast<float>(st.wifiBars) : 0.0f, 12.0f, 1.0f), -1, false);
     }
+    // Now Playing: three bars, standing tall while music plays and settling down when it pauses.
+    musicRect_ = {};
+    if (c.showNowPlaying) {
+        const media::NowPlaying n = media::Current();
+        if (n.has) {
+            const D2D1_RECT_F r = slot(kBarMusic, 28);
+            musicRect_ = r;
+            const float k = Pop(kPopMusic, n.playing ? 1 : 0);
+            const D2D1_RECT_F g = Scaled(D2D1::RectF(r.left + 7, 6, r.left + 21, 20), k);
+            static const float kTall[3] = {0.55f, 1.0f, 0.75f};
+            const float bw = 2.6f, gap = (g.right - g.left - 3 * bw) / 2;
+            for (int i = 0; i < 3; ++i) {
+                const float h = Spring(kLvlMusic + i, n.playing ? kTall[i] : 0.28f, 16.0f - i * 2.0f, 0.55f) * (g.bottom - g.top);
+                const float x = g.left + i * (bw + gap);
+                FillRR(dc, D2D1::RectF(x, g.bottom - std::max(bw, h), x + bw, g.bottom), bw / 2, fg);
+            }
+        }
+    }
     {
         const D2D1_RECT_F r = slot(kBarTray, 24);
         GChevron(dc, D2D1::RectF(r.left + 5, 6, r.left + 19, 20), Alpha(fg, 0.9f), 2);
@@ -385,6 +407,9 @@ void MenuBar::OnClick(int id) {
         return;
     case kBarSearch:
         App::Get().ToggleLauncher(false);
+        return;
+    case kBarMusic:
+        App::Get().ToggleMusic(false);
         return;
     case kBarTray:
         App::Get().PeekTray();

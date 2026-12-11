@@ -109,238 +109,38 @@ std::wstring Clock(double s) {
     return buf;
 }
 
+std::wstring FriendlyApp(const std::wstring& id) {
+    // Windows names the source by its app id: "Spotify.exe", "chrome", or a Store app's
+    // "Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic". Turn that into a name people know.
+    std::wstring s = id;
+    const size_t bang = s.find(L'!');
+    if (bang != std::wstring::npos) s = s.substr(0, bang);
+    const size_t us = s.find(L'_');
+    if (us != std::wstring::npos && bang != std::wstring::npos) s = s.substr(0, us);
+    const size_t slash = s.find_last_of(L"\\/");
+    if (slash != std::wstring::npos) s = s.substr(slash + 1);
+    std::wstring low = s;
+    for (auto& ch : low) ch = static_cast<wchar_t>(towlower(ch));
+    if (low.size() > 4 && low.compare(low.size() - 4, 4, L".exe") == 0) {
+        s.resize(s.size() - 4);
+        low.resize(low.size() - 4);
+    }
+    static const struct { const wchar_t* key; const wchar_t* name; } kKnown[] = {
+        {L"spotify", L"Spotify"},       {L"chrome", L"Chrome"},         {L"msedge", L"Edge"},
+        {L"firefox", L"Firefox"},       {L"brave", L"Brave"},           {L"opera", L"Opera"},
+        {L"zunemusic", L"Media Player"}, {L"zunevideo", L"Movies & TV"}, {L"vlc", L"VLC"},
+        {L"applemusic", L"Apple Music"}, {L"itunes", L"iTunes"},         {L"music.ui", L"Groove"},
+        {L"youtube", L"YouTube Music"}, {L"deezer", L"Deezer"},          {L"tidal", L"TIDAL"},
+        {L"discord", L"Discord"},       {L"foobar2000", L"foobar2000"}, {L"aimp", L"AIMP"},
+        {L"musicbee", L"MusicBee"},     {L"wmplayer", L"Media Player"},  {L"potplayer", L"PotPlayer"},
+    };
+    for (const auto& k : kKnown)
+        if (low.find(k.key) != std::wstring::npos) return k.name;
+    // "Company.AppName" → "AppName"
+    const size_t dot = s.find_last_of(L'.');
+    if (dot != std::wstring::npos && dot + 1 < s.size()) s = s.substr(dot + 1);
+    if (!s.empty()) s[0] = static_cast<wchar_t>(towupper(s[0]));
+    return s;
+}
+
 } // namespace mediaui
-
-// ---------------------------------------------------------------------------------------------
-
-namespace {
-const float kW = 380, kH = 136, kShadow = 26, kRadius = 26;
-const UINT_PTR kSaveTimer = 41;
-enum : int { kIdClose = 1, kIdPrev = 2, kIdPlay = 3, kIdNext = 4, kIdSeek = 5, kIdArt = 6 };
-} // namespace
-
-bool PlayerWindow::Create() {
-    return CreateWindowFor(L"MacClone.Player", WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, WS_POPUP, nullptr,
-                           L"MacClone Music");
-}
-
-void PlayerWindow::Open() {
-    if (IsOpen()) return;
-    scale_ = App::Get().MonitorScale();
-    const RECT m = App::Get().WorkRect();
-    const int w = static_cast<int>((kW + 2 * kShadow) * scale_), h = static_cast<int>((kH + 2 * kShadow) * scale_);
-    Config& cfg = App::Get().Cfg();
-    int x = cfg.playerX, y = cfg.playerY;
-    // Default spot: bottom right, above the dock. A saved spot is kept on screen.
-    if (x < 0 || y < 0) {
-        x = m.right - w + static_cast<int>(6 * scale_);
-        y = m.bottom - h - static_cast<int>(70 * scale_);
-    }
-    const RECT v = {GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN),
-                    GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN),
-                    GetSystemMetrics(SM_YVIRTUALSCREEN) + GetSystemMetrics(SM_CYVIRTUALSCREEN)};
-    x = std::max<int>(v.left - static_cast<int>(kShadow * scale_), std::min<int>(x, v.right - w + static_cast<int>(kShadow * scale_)));
-    y = std::max<int>(v.top - static_cast<int>(kShadow * scale_), std::min<int>(y, v.bottom - h + static_cast<int>(kShadow * scale_)));
-    SetBounds(x, y, w, h);
-    UpdateScale();
-    const int s = static_cast<int>(kShadow * scale_);
-    SetHitRects({RECT{s, s, w - s, h - s}});
-    UseGlassRegion();
-    openedAt_ = Gfx::Get().FrameNow();
-    media::Watch(true);
-    media::Refresh();
-    Show(true, false);
-    AnimateOpen(0.9f, w / 2.0f, h / 2.0f, 0.26f, 10);
-    if (!cfg.miniPlayer) {
-        cfg.miniPlayer = true;
-        App::Get().SaveConfig();
-    }
-}
-
-void PlayerWindow::Close() {
-    if (!IsOpen()) return;
-    media::Watch(false);
-    SetListening(false);
-    Config& cfg = App::Get().Cfg();
-    if (cfg.miniPlayer) {
-        cfg.miniPlayer = false;
-        App::Get().SaveConfig();
-    }
-    AnimateClose(0.92f, 0.16f, 8);
-}
-
-void PlayerWindow::OnMedia() {
-    if (Visible()) Repaint();
-}
-
-void PlayerWindow::SetListening(bool on) {
-    if (on == listening_) return;
-    listening_ = on;
-    media::Listen(on);
-}
-
-bool PlayerWindow::ExtraAnimating() {
-    if (!Visible() || Closing()) return false;
-    return moving_;
-}
-
-bool PlayerWindow::DragsWindow(float x, float y) {
-    return x > kShadow && y > kShadow && x < Dw() - kShadow && y < Dh() - kShadow;
-}
-
-void PlayerWindow::OnWindowMoved() {
-    App::Get().GlassChanged();
-    SetTimer(hwnd_, kSaveTimer, 700, nullptr);
-}
-
-LRESULT PlayerWindow::HandleMore(UINT m, WPARAM w, LPARAM l) {
-    if (m == WM_TIMER && w == kSaveTimer) {
-        KillTimer(hwnd_, kSaveTimer);
-        Config& cfg = App::Get().Cfg();
-        cfg.playerX = x_;
-        cfg.playerY = y_;
-        App::Get().SaveConfig();
-        return 0;
-    }
-    if (m == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
-    return Surface::Handle(m, w, l);
-}
-
-void PlayerWindow::OnClick(int id) {
-    switch (id) {
-    case kIdClose: Close(); break;
-    case kIdPrev: media::Send(media::Command::Prev); break;
-    case kIdPlay:
-        media::Send(media::Command::PlayPause);
-        rippleUntil_ = Gfx::Get().FrameNow() + 0.6;
-        break;
-    case kIdNext: media::Send(media::Command::Next); break;
-    }
-    Repaint();
-}
-
-void PlayerWindow::OnSlide(int id, float t, bool done) {
-    if (id != kIdSeek) return;
-    const media::NowPlaying n = media::Current();
-    if (!n.canSeek || n.duration <= 0) return;
-    seekPreview_ = done ? -1 : t;
-    if (done) media::Seek(t * n.duration);
-    Repaint();
-}
-
-void PlayerWindow::DrawUI(ID2D1DeviceContext* dc) {
-    moving_ = false;
-    const auto& th = Th();
-    const double now = FrameTime();
-    const media::NowPlaying n = media::Current();
-    const Config& cfg = App::Get().Cfg();
-    SetListening(Visible() && !Closing() && n.playing && cfg.visualizer);
-
-    const D2D1_RECT_F p = D2D1::RectF(kShadow, kShadow, Dw() - kShadow, Dh() - kShadow);
-    DrawGlass(dc, cache_, p, kRadius, true, 0.30f);
-    art_.Update(dc);
-    const D2D1_COLOR_F tint = art_.bmp ? art_.tint : th.accent;
-
-    // A wash of the art's color behind everything, so the player takes on the song's mood.
-    {
-        auto wash = Gradient(dc, D2D1::Point2F(p.left, p.top), D2D1::Point2F(p.right, p.bottom), Alpha(tint, th.dark ? 0.22f : 0.18f),
-                             Alpha(tint, 0.0f));
-        dc->FillRoundedRectangle(D2D1::RoundedRect(p, kRadius, kRadius), wash.Get());
-    }
-
-    // Album art, with rings rippling out from it while music plays.
-    const float as = kH - 32;
-    const D2D1_RECT_F art = D2D1::RectF(p.left + 16, p.top + 16, p.left + 16 + as, p.top + 16 + as);
-    const bool real = media::Hearing();
-    if (bars_.Step(FrameDt(), now, n.playing, real)) moving_ = true;
-    float bass = 0;
-    for (int i = 0; i < 4; ++i) bass += bars_.v[i] / 4;
-    const float beat = Anim(kIdArt, n.playing ? 1.0f : 0.0f, 6.0f);
-    if (beat > 0.01f || now < rippleUntil_) {
-        dc->PushAxisAlignedClip(Inset(p, 1, 1), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-        // A soft glow behind the art that swells with the bass, and rings that ripple outward.
-        const float glow = (0.18f + 0.35f * bass) * beat;
-        for (int k = 4; k >= 1; --k)
-            FillRR(dc, Inset(art, -k * 2.5f, -k * 2.5f), 14 + k * 2.5f, Alpha(tint, glow * 0.12f));
-        for (int i = 0; i < 3; ++i) {
-            const float t = static_cast<float>(std::fmod(now * 0.6 + i / 3.0, 1.0));
-            const float grow = 1 + t * 13;
-            const float a = (1 - t) * 0.75f * beat * (0.55f + 0.6f * bass);
-            StrokeRR(dc, Inset(art, -grow, -grow), 14 + grow, Alpha(tint, std::min(0.85f, a)), 1.4f + (1 - t) * 1.6f);
-        }
-        dc->PopAxisAlignedClip();
-        if (beat > 0.01f) moving_ = true;
-    }
-    // The art breathes a little with the bass.
-    const float pulse = 1.0f + 0.025f * bass * beat;
-    const float ac = (art.left + art.right) / 2, am = (art.top + art.bottom) / 2, half = as / 2 * pulse;
-    const D2D1_RECT_F artP = D2D1::RectF(ac - half, am - half, ac + half, am + half);
-    glass::Glass::DrawShadow(dc, artP, 14, 10, th.dark ? 0.45f : 0.22f);
-    // A soft crossfade when the song changes.
-    mediaui::DrawArt(dc, art_, artP, 14);
-
-    // Text and controls.
-    const float x0 = art.right + 16, x1 = p.right - 16;
-    const bool hot = MouseX() > p.left && MouseX() < p.right && MouseY() > p.top && MouseY() < p.bottom;
-    const float closeA = Anim(kIdClose + 100, hot ? 1.0f : 0.0f, 12.0f);
-    if (closeA > 0.01f) {
-        const float cx = x1 - 6, cy = p.top + 18;
-        HitArea(kIdClose, D2D1::RectF(cx - 10, cy - 10, cx + 10, cy + 10));
-        FillCircle(dc, cx, cy, 9, Alpha(th.dark ? Rgba(255, 255, 255, 0.14f) : Rgba(0, 0, 0, 0.08f), closeA));
-        GClose(dc, D2D1::RectF(cx - 3.5f, cy - 3.5f, cx + 3.5f, cy + 3.5f), Alpha(th.text2, closeA));
-    }
-    const std::wstring title = n.has ? (n.title.empty() ? L"Unknown song" : n.title) : L"Not Playing";
-    const std::wstring sub = n.has ? (n.artist.empty() ? n.album : n.artist) : L"Play music in any app";
-    Text(dc, title, D2D1::RectF(x0, p.top + 12, x1 - 22 * closeA, p.top + 34), 14.5f, th.text, kLeft, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-    Text(dc, sub, D2D1::RectF(x0, p.top + 33, x1, p.top + 52), 12.5f, th.text2);
-
-    // Bars on the left of the middle row, controls on the right.
-    const float rowY = p.top + 58, rowH = 34;
-    const float ctlW = 112;
-    mediaui::DrawBars(dc, bars_, D2D1::RectF(x0, rowY + 4, x1 - ctlW - 8, rowY + rowH - 4), 16, Alpha(tint, 0.95f), true);
-    const float cy = rowY + rowH / 2;
-    const float bx = x1 - ctlW;
-    const int ids[3] = {kIdPrev, kIdPlay, kIdNext};
-    const float centers[3] = {bx + 18, bx + 56, bx + 94};
-    for (int i = 0; i < 3; ++i) {
-        const float r = i == 1 ? 18.0f : 15.0f;
-        const D2D1_RECT_F hb = D2D1::RectF(centers[i] - r, cy - r, centers[i] + r, cy + r);
-        const bool h = HitArea(ids[i], hb);
-        const float hv = Anim(ids[i], h ? 1.0f : 0.0f, 18.0f);
-        const float press = Pressed(ids[i]) ? 0.88f : 1.0f;
-        const bool enabled = i == 1 || !n.has || (i == 0 ? n.canPrev : n.canNext);
-        const D2D1_COLOR_F gc = enabled ? th.text : th.text3;
-        if (i == 1) {
-            FillCircle(dc, centers[i], cy, r * press, th.dark ? Rgba(255, 255, 255, 0.92f) : Rgba(28, 28, 30, 0.9f));
-            const D2D1_COLOR_F ic = th.dark ? Rgba(20, 20, 22) : Rgba(255, 255, 255);
-            const float g = 6.5f * press;
-            if (n.playing) GPause(dc, D2D1::RectF(centers[i] - g, cy - g, centers[i] + g, cy + g), ic);
-            else GPlay(dc, D2D1::RectF(centers[i] - g + 1.5f, cy - g, centers[i] + g + 1.5f, cy + g), ic);
-        } else {
-            if (hv > 0) FillCircle(dc, centers[i], cy, r, Alpha(th.hover, hv));
-            const float g = 7.0f * press;
-            GNext(dc, D2D1::RectF(centers[i] - g, cy - g, centers[i] + g, cy + g), gc, i == 0);
-        }
-    }
-
-    // Progress, with the time played and the time left.
-    const float py = p.bottom - 24;
-    if (n.has && n.duration > 0) {
-        const double pos = seekPreview_ >= 0 ? seekPreview_ * n.duration : n.Position(Gfx::Get().FrameNow());
-        const float frac = mc::Clamp(static_cast<float>(pos / n.duration), 0, 1);
-        const float tl = x0 + 34, tr = x1 - 38;
-        const D2D1_RECT_F track = D2D1::RectF(tl, py - 2, tr, py + 2);
-        const bool sh = n.canSeek && HitArea(kIdSeek, D2D1::RectF(tl, py - 9, tr, py + 9), true);
-        const float grow = Anim(kIdSeek, sh || seekPreview_ >= 0 ? 1.0f : 0.0f, 16.0f);
-        const D2D1_RECT_F tr2 = Inset(track, 0, -1.2f * grow);
-        FillRR(dc, tr2, 4, th.dark ? Rgba(255, 255, 255, 0.16f) : Rgba(0, 0, 0, 0.12f));
-        FillRR(dc, D2D1::RectF(tr2.left, tr2.top, tr2.left + (tr2.right - tr2.left) * frac, tr2.bottom), 4, Alpha(th.text, 0.85f));
-        if (grow > 0.01f) FillCircle(dc, tr2.left + (tr2.right - tr2.left) * frac, py, 5.5f * grow, th.text);
-        Text(dc, mediaui::Clock(pos), D2D1::RectF(x0, py - 9, tl - 6, py + 9), 10.5f, th.text3, kRight);
-        Text(dc, L"-" + mediaui::Clock(n.duration - pos), D2D1::RectF(tr + 6, py - 9, x1 + 4, py + 9), 10.5f, th.text3);
-        if (n.playing) moving_ = true;
-    } else {
-        Text(dc, n.has ? (n.app.empty() ? L"" : L"Playing in " + n.app) : L"MacClone shows what Windows reports as playing",
-             D2D1::RectF(x0, py - 9, x1, py + 9), 10.5f, th.text3);
-    }
-}

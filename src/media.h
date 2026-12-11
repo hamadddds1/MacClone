@@ -39,6 +39,8 @@ struct Art {
 void SetNotifyWindow(HWND hwnd);
 // Watchers: while one or more exist the reader polls once a second.
 void Watch(bool on);
+// The menu bar's music icon: while on, look every 3 seconds (only when nobody watches closer).
+void Background(bool on);
 // Someone is looking right now (a panel drawing the song): poll for the next few seconds.
 void Touch();
 // Ask for a fresh read now (for example as a panel opens).

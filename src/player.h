@@ -1,4 +1,4 @@
-// The floating music controller, and the pieces the Control Center's music tile shares with it:
+// Music pieces shared by the menu bar's music popup and the Control Center's music tile:
 // album art drawn from Windows' media session and the animated bars.
 #pragma once
 #include "app.h"
@@ -27,34 +27,7 @@ struct Bars {
 // count bars spread over r; mirrored grows them up and down from the middle.
 void DrawBars(ID2D1DeviceContext* dc, const Bars& b, const D2D1_RECT_F& r, int count, D2D1_COLOR_F c, bool mirrored);
 std::wstring Clock(double seconds);
+// The app a song plays in, from Windows' app id ("Spotify.exe" → "Spotify").
+std::wstring FriendlyApp(const std::wstring& id);
 
 } // namespace mediaui
-
-class PlayerWindow : public ImmSurface {
-public:
-    bool Create();
-    void Open();
-    void Close();
-    bool IsOpen() const { return Visible() && !Closing(); }
-    void OnMedia();
-
-protected:
-    void DrawUI(ID2D1DeviceContext* dc) override;
-    void OnClick(int id) override;
-    void OnSlide(int id, float t, bool done) override;
-    bool ExtraAnimating() override;
-    bool DragsWindow(float x, float y) override;
-    void OnWindowMoved() override;
-    LRESULT HandleMore(UINT m, WPARAM w, LPARAM l) override;
-
-private:
-    void SetListening(bool on);
-    glass::Cache cache_;
-    mediaui::ArtImage art_;
-    mediaui::Bars bars_;
-    bool listening_ = false;
-    bool moving_ = false;
-    float seekPreview_ = -1;
-    double rippleUntil_ = 0;
-    double openedAt_ = 0;
-};

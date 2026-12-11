@@ -22,7 +22,9 @@ public:
     void GlassRects(std::vector<RECT>& out) override;
     int HeightPx() const;
     // Screen point under the right end, for panels that hang below it.
-    POINT PanelAnchor(int which) const; // 0 control center, 1 clock
+    POINT PanelAnchor(int which) const; // 0 control center, 1 clock, 2 music (control center if hidden)
+    // The song or its state changed: the music icon comes, goes or changes.
+    void OnMedia() { Repaint(); }
 
 protected:
     void DrawUI(ID2D1DeviceContext* dc) override;
@@ -60,7 +62,7 @@ private:
     bool suppressed_ = false;
     bool wifiMenuWanted_ = false;
     std::wstring clock_;
-    D2D1_RECT_F ccRect_ = {}, clockRect_ = {};
+    D2D1_RECT_F ccRect_ = {}, clockRect_ = {}, musicRect_ = {};
     glass::Cache cache_;
     std::map<int, D2D1_RECT_F> itemRects_; // where each bar item was drawn, for menus to open under
     POINT MenuAnchor(int id, float fallbackX) const;
@@ -82,4 +84,5 @@ enum : int {
     kBarWifi = 104,
     kBarBattery = 105,
     kBarTray = 106,
+    kBarMusic = 107,
 };
