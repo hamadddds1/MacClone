@@ -7,15 +7,10 @@ WINDRES=${WINDRES:-x86_64-w64-mingw32-windres}
 OBJ=build/obj
 mkdir -p "$OBJ"
 FLAGS="-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -Wno-cast-function-type -DNDEBUG"
-pids=""
-for f in src/*.cpp; do
-  n=$(basename "$f" .cpp)
-  $CXX $FLAGS -c "$f" -o "$OBJ/$n.o" &
-  pids="$pids $!"
-done
-fail=0
-for p in $pids; do wait $p || fail=1; done
-[ $fail = 0 ] || { echo "compile failed"; exit 1; }
+# One compiler per CPU core: starting all of them at once can run a small build machine out of memory.
+JOBS=$(nproc 2>/dev/null || echo 4)
+export CXX FLAGS OBJ
+ls src/*.cpp | xargs -P "$JOBS" -I{} sh -c '$CXX $FLAGS -c "{}" -o "$OBJ/$(basename "{}" .cpp).o"' || { echo "compile failed"; exit 1; }
 $WINDRES -I res res/macclone.rc -O coff -o "$OBJ/res.o"
 $CXX -o build/MacClone.exe "$OBJ"/*.o -mwindows -municode -static -static-libgcc -static-libstdc++ -s \
   -ld2d1 -ld3d11 -ldxgi -ldcomp -ldwrite -lwindowscodecs -ldwmapi -lshell32 -lole32 -loleaut32 -luuid \
