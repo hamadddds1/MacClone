@@ -19,6 +19,7 @@ class Banner;
 class Alert;
 class WinAnim;
 class AppBarSlot;
+class UpdateCard;
 
 struct Notice {
     std::wstring title, body;
@@ -83,6 +84,8 @@ public:
     void OnScreenshotKey();
     bool VisibleToCapture() const;
     void ShowIntro();
+    // Software update: asks GitHub now and shows the update card with the answer.
+    void CheckForUpdates();
     void CloseTransientPanels(Surface* except = nullptr);
     void Notify(const std::wstring& title, const std::wstring& body);
     // Notifications from other apps arrived (WM_MC_TOASTS).
@@ -147,6 +150,9 @@ private:
     void IdleTestStep();
     void SnapshotStep();
     void SelfTestStep();
+    void OnUpdate();
+    void ShowUpdateCard();
+    bool updateWaiting_ = false; // an update was found while a game or full-screen app ran
 
     Config cfg_;
     HWND hwnd_ = nullptr;
@@ -186,6 +192,7 @@ private:
     std::vector<std::unique_ptr<Alert>> alerts_;
     std::unique_ptr<WinAnim> winanim_;
     std::unique_ptr<AppBarSlot> topSlot_, bottomSlot_;
+    std::unique_ptr<UpdateCard> updateCard_;
     std::vector<Notice> notices_;
 };
 

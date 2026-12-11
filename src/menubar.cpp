@@ -554,6 +554,7 @@ void MenuBar::OpenLogoMenu() {
         };
     };
     m.push_back(MenuItem::Act(mc::T(L"Tentang MacClone", L"About MacClone"), [] { App::Get().OpenSettings(SettingsWindow::kAbout); }));
+    m.push_back(MenuItem::Act(mc::T(L"Cari Pembaruan…", L"Check for Updates…"), [] { App::Get().CheckForUpdates(); }));
     m.push_back(MenuItem::Sep());
     m.push_back(MenuItem::Act(mc::T(L"Pengaturan Windows…", L"Windows Settings…"), [] { sys::OpenSettingsPage(L"ms-settings:"); }));
     m.push_back(MenuItem::Act(mc::T(L"Pengaturan MacClone…", L"MacClone Settings…"), [] { App::Get().OpenSettings(); }));

@@ -476,7 +476,7 @@ bool RecycleBinHasItems() {
 }
 
 bool IsFullscreen(HWND hwnd) {
-    if (!hwnd || IsOwnWindow(hwnd)) return false;
+    if (!hwnd || IsOwnWindow(hwnd) || hwnd == GetDesktopWindow() || hwnd == GetShellWindow()) return false;
     wchar_t cls[64] = {};
     GetClassNameW(hwnd, cls, 64);
     if (!lstrcmpiW(cls, L"Progman") || !lstrcmpiW(cls, L"WorkerW") || !lstrcmpiW(cls, L"Shell_TrayWnd")) return false;

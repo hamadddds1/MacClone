@@ -16,6 +16,8 @@
 #include "sysinfo.h"
 #include "taskbar.h"
 #include "winanim.h"
+#include "updatecard.h"
+#include "updater.h"
 
 #include <shellapi.h>
 #include <shlobj.h>
@@ -34,6 +36,9 @@ const UINT_PTR kTimerPeek = 1, kTimerBench = 2, kTimerIdleTest = 3, kTimerStartB
 // After a screenshot key: how long captures see MacClone, then how long until the live glass
 // takes a new picture (so it never blurs a picture of MacClone itself).
 const UINT_PTR kTimerShotHide = 8, kTimerShotThaw = 9;
+// Software update: the first look 30 s after start (start-up stays quick), then every 6 hours.
+const UINT_PTR kTimerUpdate = 10, kTimerUpdateShow = 11;
+const UINT kUpdateFirstMs = 30000, kUpdateEveryMs = 6 * 3600 * 1000;
 const UINT kShotVisibleMs = 10000, kShotThawMs = 250;
 const UINT kMsgRestoreDone = WM_APP + 91;
 const GUID kPowerSaving = {0xe00958c0, 0xc213, 0x4ace, {0xac, 0x77, 0xfe, 0xcc, 0xed, 0x2e, 0xee, 0xa5}}; // GUID_POWER_SAVING_STATUS
@@ -196,7 +201,7 @@ struct SelfTest {
 const wchar_t* kSnapStages[] = {L"desktop",        L"controlcenter",  L"calendar",       L"logomenu",       L"appmenu",        L"launcher-search", L"launcher-chrome",
                                 L"launcher-grid",  L"settings-modules", L"settings-look", L"settings-dock",  L"settings-notify", L"settings-winanim",
                                 L"settings-system", L"settings-about", L"banner",        L"alert",          L"intro-hello",
-                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
+                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress", L"update-done", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
 
 const wchar_t* kPhaseNames[6] = {L"Dock: pointer sweeps (magnify)", L"Control Center + calendar open/close",
                                  L"Launcher grid: page slides",     L"Settings: page and module changes",
@@ -363,6 +368,22 @@ bool App::Init(const std::wstring& cmd) {
     if (!cfg_.firstRunDone && !HasArg(cmd, L"--bench") && !HasArg(cmd, L"--idle-test")) ShowIntro();
     if (HasArg(cmd, L"--settings")) OpenSettings();
 
+    update::SetFeedOverride(cfg_.updateFeed);
+    update::Updater::Get().SetWindow(hwnd_);
+    if (!HasArg(cmd, L"--bench") && !HasArg(cmd, L"--idle-test") && !HasArg(cmd, L"--snapshot") && !HasArg(cmd, L"--selftest")) {
+        // Back from an update: say how it went.
+        const update::Outcome o = update::TakeOutcome();
+        if (o.found) {
+            mc::Log(L"Update result: %ls %ls %ls", o.ok ? L"ok" : L"failed", o.version.c_str(), o.error.c_str());
+            update::CleanUp(); // the installer has run; its copy isn't needed any more
+            updateCard_ = std::make_unique<UpdateCard>();
+            if (updateCard_->Create()) updateCard_->ShowOutcome(o);
+            else updateCard_.reset();
+        }
+        const bool soon = GetEnvironmentVariableW(L"MACCLONE_UPDATE_CHECK_NOW", nullptr, 0) > 0; // tests
+        SetTimer(hwnd_, kTimerUpdate, soon ? 2000 : kUpdateFirstMs, nullptr);
+    }
+
     if (HasArg(cmd, L"--bench")) {
         g_bench.headless = true;
         g_bench.reportPath = ArgAfter(cmd, L"--report");
@@ -413,6 +434,9 @@ void App::Shutdown() {
     sys::Stop();
     notify::Feed::Get().Stop();
     glass::Glass::Get().Stop();
+    update::Updater::Get().Stop();
+    update::Updater::Get().SetWindow(nullptr);
+    updateCard_.reset();
     alerts_.clear();
     settings_.reset();
     intro_.reset();
@@ -501,6 +525,7 @@ void App::ApplyConfig() {
     mc::SetIndonesian(cfg_.indonesian);
     ui::SetAccent(cfg_.accent);
     ui::SetFontFamily(cfg_.uiFont);
+    update::SetFeedOverride(cfg_.updateFeed);
     UpdateTheme();
     if (glass::Glass::Get().Requested() != EffectiveGlass()) {
         glass::Glass::Get().Stop();
@@ -827,6 +852,68 @@ void App::SelfTestStep() {
                 L"toast text: CDATA, empty text, line breaks");
         t.Check(notify::ToastTexts("<toast><visual><binding><texture/></binding></visual></toast>").empty(),
                 L"toast text: no <text> gives nothing");
+        // 1b. Software update: versions, the feed GitHub serves, notes, SHA-256 and a download.
+        {
+            using namespace update;
+            t.Check(Compare(L"0.0.0.10", L"0.0.0.9") > 0 && Compare(L"v0.0.0.5", L"0.0.0.5") == 0 && Compare(L"0.0.0.4", L"0.0.0.5") < 0 &&
+                        Compare(L"1.0", L"0.9.9.9") > 0 && Compare(L"0.0.0.5", L"0.0.0.5.0") == 0,
+                    L"update: versions compare by number (0.0.0.10 is newer than 0.0.0.9)");
+            const std::string sha(64, 'a');
+            const std::string gh =
+                "{\"tag_name\":\"v0.0.0.9\",\"html_url\":\"https://github.com/hamadddds1/MacClone/releases/tag/v0.0.0.9\","
+                "\"draft\":false,\"prerelease\":false,"
+                "\"body\":\"## What's new in 0.0.0.9\\n\\n- **Updates itself**: checks\\n  GitHub and restarts.\\n- `Copy` fixed, see [docs](https://x)\\n\\n"
+                "**Full Changelog**: https://github.com/x\\n\\n<!-- macclone-update {\\\"version\\\":\\\"0.0.0.9\\\",\\\"file\\\":\\\"MacCloneSetup.exe\\\","
+                "\\\"size\\\":1234,\\\"sha256\\\":\\\"" + sha + "\\\"} -->\","
+                "\"assets\":[{\"name\":\"MacCloneSetup.exe\",\"size\":1234,\"digest\":\"sha256:" + sha + "\","
+                "\"browser_download_url\":\"https://github.com/hamadddds1/MacClone/releases/download/v0.0.0.9/MacCloneSetup.exe\"}]}";
+            Release r;
+            std::wstring err;
+            const bool ok = ParseFeed(gh, true, r, err);
+            t.Check(ok && r.version == L"0.0.0.9" && r.size == 1234 && r.sha256 == std::wstring(64, L'a') &&
+                        r.url == L"https://github.com/hamadddds1/MacClone/releases/download/v0.0.0.9/MacCloneSetup.exe",
+                    L"update: GitHub release with the embedded manifest is read" + (ok ? L"" : L" (" + err + L")"));
+            t.Check(r.notes == L"• Updates itself: checks GitHub and restarts.\n• Copy fixed, see docs",
+                    L"update: release notes become plain text (" + r.notes + L")");
+            std::string bad = gh;
+            bad.replace(bad.find("\"digest\":\"sha256:") + 17, 1, "b");
+            t.Check(!ParseFeed(bad, true, r, err), L"update: a checksum that disagrees with GitHub's is refused");
+            std::string noMf = gh.substr(0, gh.find("<!--")) + "\",\"assets\":" + gh.substr(gh.find("[{"));
+            t.Check(ParseFeed(noMf, true, r, err) && r.sha256 == std::wstring(64, L'a'),
+                    L"update: an older release without the manifest uses GitHub's own SHA-256");
+            std::string other = gh;
+            other.replace(other.find("https://github.com/hamadddds1/MacClone/releases/download/"), 20, "https://evil.example/");
+            t.Check(!ParseFeed(other, true, r, err), L"update: an installer from anywhere but MacClone's releases is refused");
+            t.Check(!ParseFeed("{\"version\":\"0.0.0.9\",\"url\":\"https://x/y.exe\"}", false, r, err),
+                    L"update: an update without a checksum is refused");
+
+            // SHA-256 (Windows' own CNG) and a download from a local test feed.
+            wchar_t tmp[MAX_PATH] = {};
+            GetTempPathW(MAX_PATH, tmp);
+            const std::wstring src = std::wstring(tmp) + L"mc-update-test.bin";
+            HANDLE f = CreateFileW(src.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+            DWORD w = 0;
+            if (f != INVALID_HANDLE_VALUE) {
+                WriteFile(f, "abc", 3, &w, nullptr);
+                CloseHandle(f);
+            }
+            const std::wstring abc = L"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+            t.Check(Sha256OfFile(src) == abc, L"update: SHA-256 of a file is right");
+            Release lr;
+            lr.version = L"0.0.0.99";
+            lr.url = src;
+            lr.size = 3;
+            lr.sha256 = abc;
+            std::wstring file;
+            const bool got = Updater::Get().DownloadNow(lr, file, err);
+            t.Check(got && Sha256OfFile(file) == abc, L"update: download, size and checksum check pass" + (got ? L"" : L" (" + err + L")"));
+            if (got) DeleteFileW(file.c_str());
+            lr.sha256 = std::wstring(64, L'0');
+            const bool wrong = Updater::Get().DownloadNow(lr, file, err);
+            t.Check(!wrong && GetFileAttributesW(file.c_str()) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW((file + L".part").c_str()) == INVALID_FILE_ATTRIBUTES,
+                    L"update: a download with the wrong checksum is thrown away");
+            DeleteFileW(src.c_str());
+        }
         // 2. The dock's Apps icon: a click must open the launcher.
         POINT p{};
         std::wstring name;
@@ -974,6 +1061,55 @@ void App::SelfTestStep() {
         break;
     }
     }
+}
+
+// ---- software update --------------------------------------------------------------------------------
+
+void App::ShowUpdateCard() {
+    if (!updateCard_) {
+        updateCard_ = std::make_unique<UpdateCard>();
+        if (!updateCard_->Create()) {
+            mc::Log(L"Update card: window could not be made");
+            updateCard_.reset();
+            return;
+        }
+    }
+    updateCard_->OnUpdater(update::Updater::Get().State());
+    updateCard_->Present();
+}
+
+void App::CheckForUpdates() {
+    update::Updater::Get().Check(true);
+    ShowUpdateCard();
+}
+
+void App::OnUpdate() {
+    auto& u = update::Updater::Get();
+    const update::Status s = u.State();
+    const bool open = updateCard_ && updateCard_->IsOpen();
+    if (updateCard_) updateCard_->OnUpdater(s);
+    if (open || s.phase == update::Phase::Idle) return;
+    if (s.manual) {
+        ShowUpdateCard();
+        return;
+    }
+    if (s.phase == update::Phase::Available) {
+        // Found by the regular check: say so, unless the user skipped this version or is playing.
+        if (!cfg_.updateSkip.empty() && update::Compare(s.rel.version, cfg_.updateSkip) == 0) {
+            u.Dismiss();
+            return;
+        }
+        if (fullscreen_ || game_) {
+            if (!updateWaiting_) mc::Log(L"Update %ls waits until the full-screen app closes", s.rel.version.c_str());
+            updateWaiting_ = true;
+            SetTimer(hwnd_, kTimerUpdateShow, 60000, nullptr);
+            return;
+        }
+        ShowUpdateCard();
+        return;
+    }
+    // A regular check that found nothing new, or couldn't reach GitHub, stays quiet.
+    if (s.phase == update::Phase::UpToDate || s.phase == update::Phase::Failed) u.Dismiss();
 }
 
 void App::Notify(const std::wstring& title, const std::wstring& body) {
@@ -1230,6 +1366,9 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
     case WM_MC_TOASTS:
         OnToasts();
         return 0;
+    case WM_MC_UPDATE:
+        OnUpdate();
+        return 0;
     case WM_MC_MEDIA:
         if (cc_) cc_->OnMedia();
         if (player_) player_->OnMedia();
@@ -1271,6 +1410,21 @@ LRESULT App::Handle(UINT m, WPARAM w, LPARAM l) {
             shotVisible_ = false;
             UpdateCaptureVisibility();
             SetTimer(hwnd_, kTimerShotThaw, kShotThawMs, nullptr);
+        } else if (w == kTimerUpdate) {
+            KillTimer(hwnd_, kTimerUpdate);
+            const update::Phase ph = update::Updater::Get().State().phase;
+            const bool busy = ph != update::Phase::Idle && ph != update::Phase::UpToDate && ph != update::Phase::Failed;
+            if (cfg_.updateAutoCheck && !busy && !(updateCard_ && updateCard_->IsOpen())) {
+                update::CleanUp();
+                update::Updater::Get().Check(false);
+            }
+            SetTimer(hwnd_, kTimerUpdate, kUpdateEveryMs, nullptr);
+        } else if (w == kTimerUpdateShow) {
+            if (!fullscreen_ && !game_) {
+                KillTimer(hwnd_, kTimerUpdateShow);
+                updateWaiting_ = false;
+                if (update::Updater::Get().State().phase == update::Phase::Available) ShowUpdateCard();
+            }
         } else if (w == kTimerShotThaw) {
             KillTimer(hwnd_, kTimerShotThaw);
             if (!shotVisible_) glass::Glass::Get().SetFrozen(false);
@@ -1708,6 +1862,7 @@ void App::SnapshotStep() {
     if (banner_ && banner_->Visible()) banner_->Show(false);
     if (chat_ && chat_->Visible()) chat_->Show(false);
     if (PlayerOpen()) player_->Close();
+    if (updateCard_ && updateCard_->Visible()) updateCard_->Show(false);
 
     ++g_snap.stage;
     if (g_snap.stage >= static_cast<int>(std::size(kSnapStages))) {
@@ -1777,6 +1932,13 @@ void App::SnapshotStep() {
         if (chat_)
             chat_->TestReplay(L"My MacClone windows show dark square corners around the rounded edges. Can you find why and fix it?",
                               st == L"chat-working" ? -2 : -1, st == L"chat-activity");
+    }
+    if (st == L"update-available" || st == L"update-progress" || st == L"update-done") {
+        if (!updateCard_) {
+            updateCard_ = std::make_unique<UpdateCard>();
+            if (!updateCard_->Create()) updateCard_.reset();
+        }
+        if (updateCard_) updateCard_->ShowForTest(st == L"update-available" ? 0 : st == L"update-progress" ? 1 : 3);
     }
     if (st == L"perf") {
         cfg_.modPerfOverlay = true;

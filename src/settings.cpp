@@ -1,4 +1,5 @@
 #include "settings.h"
+#include "updater.h"
 #include "notify.h"
 #include "menu.h"
 
@@ -1175,7 +1176,8 @@ void SettingsWindow::PageAbout(ID2D1DeviceContext* dc) {
     if (InView(r)) {
         IconMacClone(dc, D2D1::RectF(r.left + 20, r.top + 20, r.left + 120, r.top + 120));
         Text(dc, L"MacClone", D2D1::RectF(r.left + 140, r.top + 28, r.right - 20, r.top + 60), 24.0f, th.text, ui::kLeft, DWRITE_FONT_WEIGHT_BOLD);
-        Text(dc, mc::T(L"Versi 2.3", L"Version 2.3"), D2D1::RectF(r.left + 140, r.top + 62, r.right - 20, r.top + 82), 13.0f, th.text2);
+        Text(dc, std::wstring(mc::T(L"Versi ", L"Version ")) + MACCLONE_VERSION, D2D1::RectF(r.left + 140, r.top + 62, r.right - 20, r.top + 82),
+             13.0f, th.text2);
         Text(dc, mc::T(L"Dibuat dari nol dengan C++ dan Direct2D", L"Built from scratch in C++ and Direct2D"),
              D2D1::RectF(r.left + 140, r.top + 84, r.right - 20, r.top + 104), 12.0f, th.text3);
     }
@@ -1185,6 +1187,26 @@ void SettingsWindow::PageAbout(ID2D1DeviceContext* dc) {
                    L"MacClone is a personal project inspired by the look of macOS. Every icon, glyph and animation is drawn from scratch; "
                    L"no Apple icons, fonts, wallpapers or sounds are used. “Mac” and “macOS” are trademarks of Apple Inc.; "
                    L"this project isn't affiliated with Apple."));
+    Heading(dc, mc::T(L"Pembaruan", L"Software Update"));
+    Config& uc = App::Get().Cfg();
+    ToggleRow(dc, kIdW + 40, mc::T(L"Cari pembaruan otomatis", L"Check for updates automatically"),
+              mc::T(L"Saat MacClone mulai dan tiap 6 jam, dari GitHub", L"When MacClone starts and every 6 hours, from GitHub"),
+              uc.updateAutoCheck);
+    if (ButtonRow(dc, kIdW + 41, mc::T(L"Cari pembaruan sekarang", L"Check for updates now"), mc::T(L"Cari", L"Check Now"), false))
+        App::Get().CheckForUpdates();
+    {
+        const update::Status us = update::Updater::Get().State();
+        std::wstring line;
+        if (us.phase == update::Phase::UpToDate) line = std::wstring(mc::T(L"Versi ini yang terbaru.", L"This is the newest version."));
+        else if (!us.rel.version.empty() && update::Compare(us.rel.version, MACCLONE_VERSION) > 0)
+            line = std::wstring(mc::T(L"Versi ", L"Version ")) + us.rel.version + mc::T(L" tersedia.", L" is available.");
+        if (!uc.updateSkip.empty() && update::Compare(uc.updateSkip, MACCLONE_VERSION) > 0)
+            line += (line.empty() ? L"" : L" ") + std::wstring(mc::T(L"Kamu melewati versi ", L"You skipped version ")) + uc.updateSkip +
+                    mc::T(L"; Cari tetap menampilkannya.", L"; Check Now still shows it.");
+        Note(dc, (line.empty() ? L"" : line + L" ") +
+                     mc::T(L"Pembaruan diunduh dari rilis GitHub MacClone dan dicek SHA-256-nya sebelum dipasang.",
+                           L"Updates come from MacClone's GitHub releases, and each download's SHA-256 is checked before it is installed."));
+    }
     if (ButtonRow(dc, kIdW + 10, mc::T(L"Lihat intro lagi", L"See the intro again"), mc::T(L"Putar", L"Play"))) {
         Close();
         App::Get().ShowIntro();

@@ -83,6 +83,11 @@ struct Config {
     int playerX = -1, playerY = -1;
     bool visualizer = true;      // the player's bars follow what the speakers play
 
+    // Software update: look for a new version on GitHub at start and every 6 hours.
+    bool updateAutoCheck = true;
+    std::wstring updateSkip;     // a version the user chose to skip
+    std::wstring updateFeed;     // another feed (a URL or a local JSON file), for testing; empty: GitHub
+
     // Recovery
     bool watchdog = true;        // restart MacClone after a crash
 

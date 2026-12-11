@@ -2,7 +2,8 @@ name: Build
 
 # Builds MacClone.exe and the installer MacCloneSetup.exe with MinGW-w64 on Linux.
 # Every push and pull request uploads both as a workflow artifact.
-# A push to main with a new version in src/common.h publishes release v<version> with the installer by itself.
+# A push to main with a new version in src/common.h publishes release v<version> with the installer by itself;
+# the release notes carry the update manifest (version, size, SHA-256) that MacClone's updater reads.
 
 on:
   push:
@@ -101,24 +102,59 @@ jobs:
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "Release tag: $TAG"
-      - name: Create the release with the installer
+      - name: Write the release notes with the update manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          # MacClone's updater reads the newest release: this hidden comment says which file to get,
+          # its size and its SHA-256, so the release needs no separate checksum file.
+          SHA=$(sha256sum out/MacCloneSetup.exe | cut -d' ' -f1)
+          SIZE=$(stat -c %s out/MacCloneSetup.exe)
+          VERSION="${TAG#v}"
+          gh api "repos/$GITHUB_REPOSITORY/contents/README.md?ref=$GITHUB_SHA" \
+            -H "Accept: application/vnd.github.raw" > README.md || : > README.md
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > body.md
+          else
+            : > body.md
+          fi
+          python3 - "$VERSION" "$SIZE" "$SHA" <<'PY'
+          import json, re, sys
+          version, size, sha = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+          body = open("body.md", encoding="utf-8").read()
+          body = re.sub(r"\n*<!-- macclone-update .*?-->\n*", "\n", body, flags=re.S).strip()
+          if not body:
+              # "## What's new in <version>" from the README, up to the next heading.
+              readme = open("README.md", encoding="utf-8").read()
+              m = re.search(r"^## What's new in " + re.escape(version) + r"\s*\n(.*?)(?=^## |\Z)", readme, flags=re.M | re.S)
+              body = ("## What's new in " + version + "\n\n" + m.group(1).strip()) if m else "MacClone " + version
+              body += "\n\nInstall or update with **MacCloneSetup.exe**. MacClone 0.0.0.5 and later update themselves."
+          manifest = {"version": version, "file": "MacCloneSetup.exe", "size": size, "sha256": sha}
+          body += "\n\n<!-- macclone-update " + json.dumps(manifest, separators=(",", ":")) + " -->\n"
+          open("notes.md", "w", encoding="utf-8").write(body)
+          PY
+          cat notes.md
+
+      - name: Publish the release with the installer
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.ver.outputs.tag }}
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
         run: |
+          # Releases carry only the installer; its checksum is in the notes (see above).
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             if [ "$REF" = "refs/heads/main" ] && [ "$EVENT" = "push" ]; then
               # Same version as an earlier release: nothing new to publish.
               echo "Release $TAG already exists; bump MACCLONE_VERSION to publish a new one."
               exit 0
             fi
-            gh release upload "$TAG" out/MacCloneSetup.exe out/MacClone.exe out/SHA256SUMS.txt \
-              --repo "$GITHUB_REPOSITORY" --clobber
+            gh release upload "$TAG" out/MacCloneSetup.exe --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
           else
             # --target makes GitHub create the tag on this commit.
-            gh release create "$TAG" out/MacCloneSetup.exe out/MacClone.exe out/SHA256SUMS.txt \
+            gh release create "$TAG" out/MacCloneSetup.exe \
               --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --title "MacClone $TAG" --generate-notes
+              --title "MacClone $TAG" --notes-file notes.md
           fi

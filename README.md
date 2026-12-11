@@ -1,4 +1,4 @@
-# MacClone 0.0.0.4
+# MacClone 0.0.0.5
 
 A macOS-inspired desktop shell for Windows 10/11, written in C++ (Direct2D + DirectComposition).
 It replaces the Windows taskbar while it runs and gives it back when it stops.
@@ -6,6 +6,18 @@ It replaces the Windows taskbar while it runs and gives it back when it stops.
 "Mac" and "macOS" are trademarks of Apple Inc. MacClone is an independent project, not made by or
 affiliated with Apple. It uses no Apple icons, fonts, wallpapers or sounds: every icon and glyph is
 drawn in code (src/ui.cpp, src/dock.cpp, res/macclone.ico from tools/make_icons.py).
+
+## What's new in 0.0.0.5
+
+- **MacClone updates itself.** It looks for a new release 30 seconds after it starts and then every
+  6 hours (Settings > About > Software Update, on by default), or now from the logo menu >
+  **Check for Updates…**. A card slides in at the top right with what's new; **Update Now** downloads
+  the installer, checks its size and SHA-256, installs it and restarts MacClone, each step animated.
+  It waits while a full-screen app or game runs, and **Skip This Version** stops asking for that one.
+- **Releases carry only MacCloneSetup.exe.** The checksum lives in the release notes as a small
+  hidden JSON manifest that the updater reads, so there's no separate MacClone.exe or SHA256SUMS.txt.
+  GitHub still adds its own "Source code" downloads to every release.
+- Settings > About shows the real version.
 
 ## What's new in 0.0.0.4
 
@@ -206,6 +218,23 @@ installed that you may use, pick it in that menu.
 - Quit: logo menu > Quit MacClone, or `MacClone.exe --quit`, or Ctrl+Alt+Shift+M.
 - Uninstall: Settings > Apps > MacClone > Uninstall, or Start Menu > MacClone > Uninstall MacClone. It removes every file, the settings and logs, the Run key, the uninstall entry, HKCU\Software\MacClone, shortcuts and scheduled tasks, restores the taskbar, the Windows banner setting and any per-app banners MacClone turned off, then lists what it removed.
 
+## Updates
+
+- Feed: the newest release of `hamadddds1/MacClone` from the GitHub API (no sign-in; GitHub allows
+  60 such requests an hour per address, and MacClone asks a few times a day).
+- CI writes the manifest into the release notes as
+  `<!-- macclone-update {"version":"…","file":"MacCloneSetup.exe","size":…,"sha256":"…"} -->`.
+  A release without it falls back to GitHub's own checksum of the asset; if both exist they must agree.
+- Only `https://github.com/hamadddds1/MacClone/releases/download/…` is accepted from the official
+  feed. The download goes to `%LOCALAPPDATA%\MacClone\Updates`, is checked, checked again just
+  before it runs, and runs as `MacCloneSetup.exe --update --quiet --launch`. The installer keeps
+  your startup and desktop settings, closes MacClone, installs, and opens the new one, which shows
+  how it went. If anything fails, the old MacClone opens again.
+- Testing: `MACCLONE_UPDATE_FEED` (or `Feed=` under `[Update]` in the settings file) points at another
+  feed: a URL or a local JSON file, either GitHub's release JSON or a plain
+  `{"version","url","size","sha256","notes"}`. `MACCLONE_UPDATE_CHECK_NOW=1` checks 2 seconds after
+  start, and `MACCLONE_UPDATE_SLOW=1` slows local copies so the progress shows.
+
 ## Command line
 
 | Flag | What it does |
@@ -273,7 +302,8 @@ installed that you may use, pick it in that menu.
 - GitHub Actions (`.github/workflows/build.yml`) builds both on every push and pull request on
   Ubuntu 24.04 with MinGW-w64 and uploads them as the run's artifact (with SHA-256 sums). When a push
   to `main` carries a new version (`MACCLONE_VERSION` in `src/common.h`), it also creates the tag
-  `v<version>` and a GitHub release with `MacCloneSetup.exe` attached, by itself.
+  `v<version>` and a GitHub release with only `MacCloneSetup.exe` attached, by itself. The notes come
+  from this README's "What's new" section and end with the update manifest (see "Updates").
 
 ## Tests (run in Wine 9 on Linux, software rendering)
 

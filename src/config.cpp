@@ -102,6 +102,9 @@ void Config::Load() {
     modPerfOverlay = ReadBool(path, L"Modules", L"PerformanceOverlay", false);
     miniPlayer = ReadBool(path, L"Music", L"MiniPlayer", false);
     chatOpencode = ReadStr(path, L"MacChat", L"Opencode", L"");
+    updateAutoCheck = ReadBool(path, L"Update", L"AutoCheck", true);
+    updateSkip = ReadStr(path, L"Update", L"Skip", L"");
+    updateFeed = ReadStr(path, L"Update", L"Feed", L"");
     playerX = ReadInt(path, L"Music", L"PlayerX", -1);
     playerY = ReadInt(path, L"Music", L"PlayerY", -1);
     visualizer = ReadBool(path, L"Music", L"Visualizer", true);
@@ -205,6 +208,9 @@ void Config::Save() const {
     WriteBool(path, L"Modules", L"PerformanceOverlay", modPerfOverlay);
     WriteBool(path, L"Music", L"MiniPlayer", miniPlayer);
     WriteStr(path, L"MacChat", L"Opencode", chatOpencode);
+    WriteBool(path, L"Update", L"AutoCheck", updateAutoCheck);
+    WriteStr(path, L"Update", L"Skip", updateSkip);
+    WriteStr(path, L"Update", L"Feed", updateFeed);
     WriteInt(path, L"Music", L"PlayerX", playerX);
     WriteInt(path, L"Music", L"PlayerY", playerY);
     WriteBool(path, L"Music", L"Visualizer", visualizer);

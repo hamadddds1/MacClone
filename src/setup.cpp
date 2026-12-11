@@ -1054,6 +1054,7 @@ void WriteReport(const std::wstring& path, bool ok, const Progress& pr, bool uni
     if (path.empty()) return;
     std::wstring t = uninstall ? L"MacClone uninstall\r\n" : L"MacClone install\r\n";
     t += ok ? L"result: ok\r\n" : L"result: failed\r\n";
+    t += L"version: " MACCLONE_VERSION L"\r\n";
     t += L"dir: " + pr.dir + L"\r\n";
     if (!pr.error.empty()) t += L"error: " + pr.error + L"\r\n";
     for (const auto& r : pr.removed) t += L"removed: " + r + L"\r\n";
@@ -1082,14 +1083,22 @@ int RunInstaller(const std::wstring& cmd) {
     o.autostart = !HasArg(cmd, L"--no-autostart");
     o.desktop = HasArg(cmd, L"--desktop");
     o.demo = HasArg(cmd, L"--shots");
+    // MacClone's own updater (--update): keep the choices made when MacClone was first installed.
+    const bool updating = HasArg(cmd, L"--update");
+    if (updating) {
+        o.autostart = startup::IsEnabled();
+        o.desktop = Exists(DesktopLink());
+    }
     if (HasArg(cmd, L"--quiet")) {
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         Progress pr;
         const bool ok = Install(o, pr);
         WriteReport(ArgAfter(cmd, L"--report"), ok, pr, false);
-        if (ok && HasArg(cmd, L"--launch")) {
-            const std::wstring exe = pr.dir + L"\\" + kExeName;
-            ShellExecuteW(nullptr, nullptr, exe.c_str(), nullptr, pr.dir.c_str(), SW_SHOWNORMAL);
+        // After an update MacClone always comes back: the new one, or the old one if this failed.
+        if ((ok || updating) && HasArg(cmd, L"--launch")) {
+            const std::wstring dir = pr.dir.empty() ? DefaultInstallDir() : pr.dir;
+            const std::wstring exe = dir + L"\\" + kExeName;
+            if (Exists(exe)) ShellExecuteW(nullptr, nullptr, exe.c_str(), nullptr, dir.c_str(), SW_SHOWNORMAL);
         }
         return ok ? 0 : 1;
     }
