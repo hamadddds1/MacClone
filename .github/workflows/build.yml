@@ -10,6 +10,61 @@ on:
     tags: ["v*"]
   pull_request:
   release:
+    types: [published]
+  workflow_dispatch:
+
+# A release made on GitHub can start this twice (tag push + release); run one at a time.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      # This repository uses SHA-256 object IDs, which actions/checkout can't fetch yet,
+      # so the code is checked out with plain git.
+      - name: Check out (SHA-256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth 1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --format='Checked out %H: %s'
+
+      - name: Install MinGW-w64 (posix threads)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64
+
+      - name: Build
+        env:
+          CXX: x86_64-w64-mingw32-g++-posix
+          WINDRES: x86_64-w64-mingw32-windres
+        run: ./build-mingw.sh
+
+      - name: Check the output
+        run: |
+          ls -l build/MacClone.exe build/MacCloneSetup.exe
+          file build/MacClone.exe build/MacCloneSetup.exe
+          sha256sum build/MacClone.exe build/MacCloneSetup.exe | tee build/SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MacClone-${{ github.sha }}
+          path: |
+            build/MacClone.exe
+            build/MacCloneSetup.exe
+            build/SHA256SUMS.txt
+          if-no-files-found: error
+
+  release:
     # Publishes a release by itself: a push to main whose version (MACCLONE_VERSION in src/common.h)
     # has no release yet creates the tag v<version> and the release, with the installer attached.
     # A tag pushed by hand, or a release made on the Releases page, gets the files added too.
