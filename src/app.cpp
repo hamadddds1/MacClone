@@ -186,7 +186,7 @@ struct SelfTest {
     }
 } g_test;
 
-const wchar_t* kSnapStages[] = {L"desktop",        L"controlcenter",  L"calendar",       L"logomenu",       L"launcher-search",
+const wchar_t* kSnapStages[] = {L"desktop",        L"controlcenter",  L"calendar",       L"logomenu",       L"appmenu",        L"launcher-search", L"launcher-chrome",
                                 L"launcher-grid",  L"settings-modules", L"settings-look", L"settings-dock",  L"settings-notify", L"settings-winanim",
                                 L"settings-system", L"settings-about", L"banner",        L"alert",          L"intro-hello",
                                 L"intro-tips",     L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings"};
@@ -590,7 +590,7 @@ void App::OnPowerChanged() {
 }
 
 void App::UpdateTheme() {
-    const bool d = cfg_.theme == 0 ? apps::SystemUsesDarkTheme() : cfg_.theme == 2;
+    const bool d = forceDark_ || (cfg_.theme == 0 ? apps::SystemUsesDarkTheme() : cfg_.theme == 2);
     if (d != dark_ || true) {
         dark_ = d;
         ui::SetDark(dark_);
@@ -702,6 +702,77 @@ void ClickAt(HWND h, POINT p) {
 }
 } // namespace
 
+namespace {
+bool MakeShortcut(const std::wstring& lnk, const std::wstring& target) {
+    Microsoft::WRL::ComPtr<IShellLinkW> link;
+    if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link)))) return false;
+    link->SetPath(target.c_str());
+    Microsoft::WRL::ComPtr<IPersistFile> file;
+    return SUCCEEDED(link.As(&file)) && SUCCEEDED(file->Save(lnk.c_str(), TRUE));
+}
+
+void DeleteTree(const std::wstring& dir) {
+    std::wstring from = dir + L'\0';
+    SHFILEOPSTRUCTW op = {};
+    op.wFunc = FO_DELETE;
+    op.pFrom = from.c_str();
+    op.fFlags = FOF_NO_UI;
+    SHFileOperationW(&op);
+}
+} // namespace
+
+template <class T> void AppListTest(T& t) {
+    // A Start menu folder in the temp folder, shaped like the common Start Menu on a PC with
+    // Chrome, 7-Zip, the Windows SDK and a game installed. Nothing is added to the real Start.
+    wchar_t tmp[MAX_PATH] = {};
+    GetTempPathW(MAX_PATH, tmp);
+    const std::wstring root = std::wstring(tmp) + L"MacCloneAppListTest";
+    DeleteTree(root);
+    const std::wstring progs = root + L"\\Programs", pf = root + L"\\Program Files";
+    for (const std::wstring& d : {root, progs, progs + L"\\7-Zip", progs + L"\\Windows Kits", pf, pf + L"\\Chrome",
+                                  pf + L"\\7-Zip", pf + L"\\431960"})
+        CreateDirectoryW(d.c_str(), nullptr);
+    for (const std::wstring& f : {pf + L"\\Chrome\\chrome.exe", pf + L"\\7-Zip\\7zFM.exe", pf + L"\\7-Zip\\Uninstall.exe"}) {
+        HANDLE h = CreateFileW(f.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    }
+    wchar_t sys[MAX_PATH] = {};
+    GetSystemDirectoryW(sys, MAX_PATH);
+    const std::wstring s = sys;
+    MakeShortcut(progs + L"\\Google Chrome.lnk", pf + L"\\Chrome\\chrome.exe");
+    MakeShortcut(progs + L"\\7-Zip\\7-Zip File Manager.lnk", pf + L"\\7-Zip\\7zFM.exe");
+    MakeShortcut(progs + L"\\7-Zip\\Uninstall 7-Zip.lnk", pf + L"\\7-Zip\\Uninstall.exe");
+    MakeShortcut(progs + L"\\7-Zip\\7-Zip Help.lnk", pf + L"\\7-Zip\\7-zip.chm");
+    MakeShortcut(progs + L"\\Windows Kits\\Application Verifier (X64).lnk", s + L"\\appverif.exe");
+    MakeShortcut(progs + L"\\Windows Kits\\Debuggable Package Manager.lnk", pf + L"\\7-Zip\\7zFM.exe");
+    MakeShortcut(progs + L"\\431960.lnk", pf + L"\\431960");
+    MakeShortcut(progs + L"\\Disk Cleanup.lnk", s + L"\\cleanmgr.exe");
+    MakeShortcut(progs + L"\\Event Viewer.lnk", s + L"\\eventvwr.msc");
+    MakeShortcut(progs + L"\\Notepad.lnk", s + L"\\notepad.exe");
+    const auto list = apps::IndexStartMenuFolder(progs);
+    std::wstring names;
+    for (const auto& a : list) names += (names.empty() ? L"" : L", ") + a.name;
+    auto has = [&](const wchar_t* n) {
+        for (const auto& a : list)
+            if (a.name == n) return true;
+        return false;
+    };
+    t.Check(has(L"Google Chrome") && has(L"7-Zip File Manager") && has(L"Notepad") && list.size() == 3,
+            L"app list keeps real apps and leaves out uninstallers, help, SDK tools, folders and Windows Tools (" + names + L")");
+    auto best = [&](const wchar_t* q) {
+        int bi = -1, bs = 0;
+        for (size_t i = 0; i < list.size(); ++i) {
+            const int sc = apps::MatchScore(list[i].name, q);
+            if (sc > bs) bs = sc, bi = static_cast<int>(i);
+        }
+        return bi < 0 ? std::wstring(L"nothing") : list[bi].name;
+    };
+    const std::wstring a = best(L"chrome"), b = best(L"CHROME"), c = best(L"chorme"), d = best(L"gc"), e = best(L"zip");
+    t.Check(a == L"Google Chrome" && b == L"Google Chrome" && c == L"Google Chrome" && d == L"Google Chrome" && e == L"7-Zip File Manager",
+            L"search finds Chrome by \"chrome\", \"CHROME\", \"chorme\" and \"gc\", and 7-Zip by \"zip\"");
+    DeleteTree(root);
+}
+
 void App::SelfTestStep() {
     auto& t = g_test;
     switch (t.step++) {
@@ -778,7 +849,32 @@ void App::SelfTestStep() {
             for (size_t i = 1; stacked && i < rs.size(); ++i) stacked = rs[i].top > rs[i - 1].top;
             t.Check(stacked, L"banners: newest three shown, stacked top to bottom (" + std::to_wstring(rs.size()) + L" shown)");
         }
-        // 7. Battery: a power event from Windows is handled (Wine reports no battery, so nothing changes).
+        // 7. App list: built like Start's, tools and uninstallers left out, search finds Chrome.
+        AppListTest(t);
+        // 8. Menus hang right under their menu bar item, with no gap.
+        if (bar_ && bar_->Visible()) {
+            bar_->OpenAppMenuForTest();
+            const RECT p = Menu().PanelRect(), b = bar_->ScreenRect();
+            const POINT a = bar_->AppMenuAnchorForTest();
+            const bool under = std::abs(p.top - b.bottom) <= 1 && std::abs(p.left - a.x) <= 1;
+            t.Check(under && Menu().IsOpen(), L"app menu opens right under its menu bar item (gap " + std::to_wstring(p.top - b.bottom) +
+                                                  L" px, offset " + std::to_wstring(p.left - a.x) + L" px)");
+            Menu().Close();
+        }
+        // 9. Icons: a square icon gets rounded corners; every dock tile has its own icon.
+        {
+            IconPixels sq;
+            sq.w = sq.h = 64;
+            sq.px.assign(64 * 64 * 4, 255);
+            apps::RoundSquareCorners(sq);
+            auto alphaAt = [&](int x, int y) { return sq.px[(static_cast<size_t>(y) * 64 + x) * 4 + 3]; };
+            t.Check(alphaAt(0, 0) == 0 && alphaAt(63, 63) == 0 && alphaAt(32, 32) == 255 && alphaAt(32, 0) == 255,
+                    L"square app icons get rounded corners");
+            const auto [have, total] = dock_ ? dock_->IconsLoadedForTest() : std::pair<int, int>{0, 0};
+            t.Check(total > 0 && have == total, L"every dock tile shows its own icon (" + std::to_wstring(have) + L" of " +
+                                                    std::to_wstring(total) + L")");
+        }
+        // 10. Battery: a power event from Windows is handled (Wine reports no battery, so nothing changes).
         SendMessageW(hwnd_, WM_POWERBROADCAST, PBT_APMPOWERSTATUSCHANGE, 0);
         t.Check(batteryNotify_ != nullptr && sourceNotify_ != nullptr, L"battery level and charger events registered with Windows");
         SetTimer(hwnd_, kTimerSelfTest, 6500, nullptr);
@@ -1497,6 +1593,11 @@ void App::SnapshotStep() {
     if (st == L"launcher-search" && launcher_) {
         launcher_->Open(false);
         for (wchar_t c : std::wstring(L"no")) PostMessageW(launcher_->Hwnd(), WM_CHAR, c, 0);
+    }
+    if (st == L"appmenu" && bar_) bar_->OpenAppMenuForTest();
+    if (st == L"launcher-chrome" && launcher_) {
+        launcher_->Open(false);
+        for (wchar_t c : std::wstring(L"chrome")) PostMessageW(launcher_->Hwnd(), WM_CHAR, c, 0);
     }
     if (st == L"launcher-grid" && launcher_) launcher_->Open(true);
     if (st == L"settings-modules" || st == L"light-settings") OpenSettings(SettingsWindow::kModules);

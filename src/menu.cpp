@@ -3,7 +3,6 @@
 using namespace ui;
 
 namespace {
-const float kMargin = 22.0f;   // room for the shadow around the menu (DIPs)
 const float kPad = 5.0f;
 const float kRowH = 22.0f;
 const float kSepH = 9.0f;
@@ -59,9 +58,12 @@ void MenuPopup::Open(std::vector<MenuItem> items, POINT at, bool up, float minWi
     Layout();
     const int w = static_cast<int>((width_ + 2 * kMargin) * scale_), h = static_cast<int>((height_ + 2 * kMargin) * scale_);
     const int m = static_cast<int>(kMargin * scale_);
-    int x = at.x - m - static_cast<int>(kPad * scale_);
+    // The panel's top-left corner sits exactly on the anchor (the bar item's bottom-left).
+    int x = at.x - m;
     int y = up ? at.y - h + m : at.y - m;
-    const RECT& r = mi.rcWork;
+    // Keep it on the monitor. The whole monitor, not the work area: space that Windows still
+    // keeps for a hidden taskbar or another bar would push the menu away from our menu bar.
+    const RECT& r = mi.rcMonitor;
     x = std::max(static_cast<int>(r.left) - m, std::min(x, static_cast<int>(r.right) - w + m));
     y = std::max(static_cast<int>(r.top) - m, std::min(y, static_cast<int>(r.bottom) - h + m));
     SetBounds(x, y, w, h);
@@ -70,7 +72,9 @@ void MenuPopup::Open(std::vector<MenuItem> items, POINT at, bool up, float minWi
     SetHitRects({hit});
     openedAt_ = mc::Now();
     Show(true, !child_);
-    AnimateOpen(0.98f, w / 2.0f, up ? static_cast<float>(h - m) : static_cast<float>(m), 0.14f, up ? 4.0f : -4.0f);
+    // Grow out of the point it hangs from, like a Mac menu.
+    const float ox = static_cast<float>(std::clamp(static_cast<int>(at.x - x), m, w - m));
+    AnimateOpen(0.94f, ox, up ? static_cast<float>(h - m) : static_cast<float>(m), 0.18f, 0.0f);
     Repaint();
 }
 
@@ -85,7 +89,7 @@ void MenuPopup::Update(std::vector<MenuItem> items) {
 
 void MenuPopup::Close() {
     if (sub_ && sub_->Visible()) sub_->Close();
-    if (Visible() && !Closing()) AnimateClose(1.0f, 0.10f);
+    if (Visible() && !Closing()) AnimateClose(0.97f, 0.12f);
 }
 
 void MenuPopup::OnHidden() {

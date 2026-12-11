@@ -5,8 +5,12 @@
 #include "app.h"
 #include "sysinfo.h"
 
+#include <map>
+
 class MenuBar : public ImmSurface, public GlassSource {
 public:
+    void OpenAppMenuForTest() { OpenTitle(2); } // kBarApp
+    POINT AppMenuAnchorForTest() const { return MenuAnchor(2, 44); }
     bool Create();
     void Relayout();
     void SetSuppressed(bool s);
@@ -57,6 +61,8 @@ private:
     std::wstring clock_;
     D2D1_RECT_F ccRect_ = {}, clockRect_ = {};
     glass::Cache cache_;
+    std::map<int, D2D1_RECT_F> itemRects_; // where each bar item was drawn, for menus to open under
+    POINT MenuAnchor(int id, float fallbackX) const;
 };
 
 // Ids of the menu bar's parts.

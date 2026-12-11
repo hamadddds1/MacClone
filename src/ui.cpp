@@ -821,6 +821,57 @@ void IconApps(ID2D1DeviceContext* dc, const D2D1_RECT_F& r) {
         }
 }
 
+void SoftGlow(ID2D1DeviceContext* dc, float cx, float cy, float rx, float ry, D2D1_COLOR_F c) {
+    const int n = 16;
+    // Each ring adds a little; together they fall off smoothly from c.a at the center to 0.
+    const float a = 1.0f - std::pow(1.0f - std::min(c.a, 0.99f), 1.0f / n);
+    for (int i = 0; i < n; ++i) {
+        const float k = 1.0f - static_cast<float>(i) / n;
+        const float e = std::sqrt(k);
+        dc->FillEllipse(D2D1::Ellipse(P(cx, cy), rx * e, ry * e), B(D2D1::ColorF(c.r, c.g, c.b, a)));
+    }
+}
+
+void FillHalfRounded(ID2D1DeviceContext* dc, const D2D1_RECT_F& r, float radius, ID2D1Brush* brush, bool roundTop) {
+    const float rd = std::min(radius, std::min((r.right - r.left) / 2, (r.bottom - r.top)));
+    auto g = Path([&](ID2D1GeometrySink* s) {
+        if (roundTop) {
+            s->BeginFigure(P(r.left, r.bottom), D2D1_FIGURE_BEGIN_FILLED);
+            s->AddLine(P(r.left, r.top + rd));
+            AddArcBez(s, r.left + rd, r.top + rd, rd, 180, 90);
+            s->AddLine(P(r.right - rd, r.top));
+            AddArcBez(s, r.right - rd, r.top + rd, rd, 90, 0);
+            s->AddLine(P(r.right, r.bottom));
+        } else {
+            s->BeginFigure(P(r.left, r.top), D2D1_FIGURE_BEGIN_FILLED);
+            s->AddLine(P(r.right, r.top));
+            s->AddLine(P(r.right, r.bottom - rd));
+            AddArcBez(s, r.right - rd, r.bottom - rd, rd, 0, -90);
+            s->AddLine(P(r.left + rd, r.bottom));
+            AddArcBez(s, r.left + rd, r.bottom - rd, rd, -90, -180);
+        }
+        s->EndFigure(D2D1_FIGURE_END_CLOSED);
+    });
+    if (g && brush) dc->FillGeometry(g.Get(), brush);
+}
+
+void IconGenericApp(ID2D1DeviceContext* dc, const D2D1_RECT_F& r) {
+    const float w = r.right - r.left, h = r.bottom - r.top;
+    const D2D1_RECT_F plate = D2D1::RectF(r.left + w * 0.06f, r.top + h * 0.06f, r.right - w * 0.06f, r.bottom - h * 0.06f);
+    const float rad = (plate.right - plate.left) * 0.2237f;
+    auto g = Gradient(dc, P(0, plate.top), P(0, plate.bottom), Rgba(92, 100, 118), Rgba(52, 58, 72));
+    if (g) dc->FillRoundedRectangle(D2D1::RoundedRect(plate, rad, rad), g.Get());
+    dc->DrawRoundedRectangle(D2D1::RoundedRect(Inset(plate, 0.5f, 0.5f), rad, rad), B(Rgba(255, 255, 255, 0.14f)), 1.0f);
+    // A small window: title strip and body.
+    const float pw = plate.right - plate.left;
+    const D2D1_RECT_F win = D2D1::RectF(plate.left + pw * 0.22f, plate.top + pw * 0.27f, plate.right - pw * 0.22f, plate.bottom - pw * 0.27f);
+    const float wr = pw * 0.07f;
+    dc->FillRoundedRectangle(D2D1::RoundedRect(win, wr, wr), B(Rgba(255, 255, 255, 0.92f)));
+    const D2D1_RECT_F bar = D2D1::RectF(win.left, win.top, win.right, win.top + (win.bottom - win.top) * 0.26f);
+    dc->FillRoundedRectangle(D2D1::RoundedRect(bar, wr, wr), B(Rgba(120, 170, 255)));
+    dc->FillRectangle(D2D1::RectF(bar.left, bar.bottom - wr, bar.right, bar.bottom), B(Rgba(120, 170, 255)));
+}
+
 void IconDownloads(ID2D1DeviceContext* dc, const D2D1_RECT_F& r) {
     const float w = r.right - r.left, h = r.bottom - r.top;
     // Back of the folder with its tab.
@@ -883,16 +934,53 @@ void IconSettings(ID2D1DeviceContext* dc, const D2D1_RECT_F& r) {
                     B(Rgba(150, 152, 160)));
 }
 
-void IconMacClone(ID2D1DeviceContext* dc, const D2D1_RECT_F& r) {
-    const float w = r.right - r.left, rad = Rad(r);
-    auto g = Gradient(dc, P(r.left, r.top), P(r.right, r.bottom), Rgba(84, 132, 255), Rgba(150, 70, 230));
-    if (g) dc->FillRoundedRectangle(D2D1::RoundedRect(r, rad, rad), g.Get());
-    auto sheen = Gradient(dc, P(0, r.top), P(0, r.top + w * 0.55f), Rgba(255, 255, 255, 0.30f), Rgba(255, 255, 255, 0));
-    if (sheen) dc->FillRoundedRectangle(D2D1::RoundedRect(r, rad, rad), sheen.Get());
-    const float in = w * 0.17f;
-    GLogo(dc, Inset(r, in, in), Rgba(255, 255, 255));
+// MacClone's own icon, drawn: the same dark tile as res/macclone.ico (tools/make_icons.py).
+void IconMacClone(ID2D1DeviceContext* dc, const D2D1_RECT_F& box) {
+    const float S = box.right - box.left;
+    const D2D1_RECT_F r = Inset(box, S * 0.055f, S * 0.055f);
+    const float rad = S * 0.225f;
+    auto at = [&](float x, float y) { return P(box.left + S * x, box.top + S * y); };
+    auto rect = [&](float x0, float y0, float x1, float y1) { return D2D1::RectF(box.left + S * x0, box.top + S * y0, box.left + S * x1, box.top + S * y1); };
+    auto base = Gradient(dc, P(0, r.top), P(0, r.bottom), Rgba(40, 42, 52), Rgba(12, 13, 18));
+    if (base) dc->FillRoundedRectangle(D2D1::RoundedRect(r, rad, rad), base.Get());
+    // Glow from below: blue to violet across the lower part, fading out upward. Only plain
+    // gradients inside the tile's own shape, so nothing can spill past its corners.
+    // Shapes that all rest on the tile's bottom edge and reach higher and higher: the color
+    // stacks up near the bottom and fades smoothly upward, never past the tile's corners.
+    const int n = 24;
+    auto hue = Gradient(dc, P(r.left, 0), P(r.right, 0), Rgba(50, 120, 255, 0.075f), Rgba(170, 80, 255, 0.07f));
+    for (int i = 0; i < n && hue; ++i) {
+        const float k = 1.0f - static_cast<float>(i) / n;
+        const D2D1_RECT_F band = D2D1::RectF(r.left, r.bottom - (r.bottom - r.top) * 0.70f * k, r.right, r.bottom);
+        FillHalfRounded(dc, band, rad, hue.Get(), false);
+    }
+    auto rim = Gradient(dc, P(0, r.top), P(0, r.bottom), Rgba(255, 255, 255, 0.30f), Rgba(255, 255, 255, 0.04f));
+    if (rim) dc->DrawRoundedRectangle(D2D1::RoundedRect(Inset(r, 0.5f, 0.5f), rad, rad), rim.Get(), std::max(1.0f, S / 160));
+    // Menu bar line and its dot.
+    const float lw = S * 0.03f;
+    dc->FillRoundedRectangle(D2D1::RoundedRect(rect(0.22f, 0.215f, 0.78f, 0.245f), lw / 2, lw / 2), B(Rgba(255, 255, 255, 0.67f)));
+    dc->FillEllipse(D2D1::Ellipse(at(0.175f, 0.23f), S * 0.02f, S * 0.025f), B(Rgba(255, 255, 255, 0.9f)));
+    // A frosted window.
+    const D2D1_RECT_F win = rect(0.24f, 0.31f, 0.76f, 0.55f);
+    dc->FillRoundedRectangle(D2D1::RoundedRect(win, S * 0.045f, S * 0.045f), B(Rgba(255, 255, 255, 0.10f)));
+    dc->DrawRoundedRectangle(D2D1::RoundedRect(win, S * 0.045f, S * 0.045f), B(Rgba(255, 255, 255, 0.24f)), std::max(0.8f, S / 220));
+    const D2D1_COLOR_F lights[3] = {Rgba(255, 95, 87, 0.9f), Rgba(255, 189, 46, 0.9f), Rgba(40, 200, 64, 0.9f)};
+    for (int i = 0; i < 3; ++i) dc->FillEllipse(D2D1::Ellipse(at(0.295f + 0.045f * i, 0.345f), S * 0.0145f, S * 0.0145f), B(lights[i]));
+    // The dock with three app tiles.
+    const D2D1_RECT_F dock = rect(0.16f, 0.61f, 0.84f, 0.79f);
+    dc->FillRoundedRectangle(D2D1::RoundedRect(dock, S * 0.07f, S * 0.07f), B(Rgba(255, 255, 255, 0.13f)));
+    dc->DrawRoundedRectangle(D2D1::RoundedRect(dock, S * 0.07f, S * 0.07f), B(Rgba(255, 255, 255, 0.35f)), std::max(0.8f, S / 200));
+    const D2D1_COLOR_F tiles[3][2] = {{Rgba(90, 160, 255), Rgba(40, 90, 235)},
+                                      {Rgba(190, 120, 255), Rgba(120, 60, 230)},
+                                      {Rgba(70, 230, 200), Rgba(20, 160, 160)}};
+    for (int i = 0; i < 3; ++i) {
+        const float cx = 0.30f + 0.20f * i, h = 0.062f;
+        const D2D1_RECT_F t = rect(cx - h, 0.70f - h, cx + h, 0.70f + h);
+        auto g = Gradient(dc, P(0, t.top), P(0, t.bottom), tiles[i][0], tiles[i][1]);
+        if (g) dc->FillRoundedRectangle(D2D1::RoundedRect(t, S * h * 0.45f, S * h * 0.45f), g.Get());
+    }
+    dc->FillEllipse(D2D1::Ellipse(at(0.5f, 0.826f), S * 0.011f, S * 0.011f), B(Rgba(255, 255, 255, 0.9f)));
 }
-
 
 void GAppearance(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c) {
     Unit u(dc, box);

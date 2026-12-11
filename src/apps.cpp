@@ -9,6 +9,7 @@
 #include <commoncontrols.h>
 
 #include <algorithm>
+#include <cwctype>
 #include <mutex>
 #include <thread>
 #include <unordered_map>
@@ -21,7 +22,6 @@ namespace {
 
 // PKEY_AppUserModel_ID, defined here so no extra GUID library is needed.
 const PROPERTYKEY kPkeyAumid = {{0x9F4C2855, 0x9F79, 0x4B39, {0xA8, 0xD0, 0xE1, 0xD4, 0x2D, 0xE1, 0xD5, 0xF3}}, 5};
-
 const wchar_t kAumidPrefix[] = L"aumid:";
 
 std::unordered_map<DWORD, std::wstring> g_pidPath;
@@ -318,21 +318,106 @@ std::wstring IconSourceForEntry(const std::wstring& entry) {
     return entry;
 }
 
-bool LoadIcon(const std::wstring& parsingName, int px, IconPixels& out) {
+namespace {
+// Whether a picture has something to show: an icon that came back fully transparent counts as
+// not loaded, so the next source is tried instead of leaving an empty tile.
+bool HasShape(const IconPixels& p) {
+    if (p.Empty()) return false;
+    size_t visible = 0;
+    for (size_t i = 3; i < p.px.size(); i += 4)
+        if (p.px[i] > 24) ++visible;
+    return visible * 50 >= p.px.size() / 4; // at least 2% of the pixels
+}
+
+// Square icons (a solid plate with sharp corners, like many desktop apps' and old icons) get
+// the same rounded corners as every other tile in the dock and the launcher.
+void RoundSquareCornersImpl(IconPixels& p) {
+    if (p.Empty()) return;
+    const int w = p.w, h = p.h;
+    auto alpha = [&](int x, int y) { return p.px[(static_cast<size_t>(y) * w + x) * 4 + 3]; };
+    // Bounding box of the solid part.
+    int x0 = w, y0 = h, x1 = -1, y1 = -1;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            if (alpha(x, y) > 200) {
+                x0 = std::min(x0, x);
+                y0 = std::min(y0, y);
+                x1 = std::max(x1, x);
+                y1 = std::max(y1, y);
+            }
+    if (x1 < 0) return;
+    const int bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+    if (bw < w / 2 || bh < h / 2) return;
+    // Square corners: at least three of the box's corners are solid.
+    const int in = std::max(1, std::min(bw, bh) / 64);
+    int solid = 0;
+    for (auto [cx, cy] : {std::pair{x0 + in, y0 + in}, {x1 - in, y0 + in}, {x0 + in, y1 - in}, {x1 - in, y1 - in}})
+        if (alpha(cx, cy) > 200) ++solid;
+    if (solid < 3) return;
+    const float r = 0.2237f * std::min(bw, bh);
+    const float L = static_cast<float>(x0), T = static_cast<float>(y0), R = static_cast<float>(x1 + 1), B = static_cast<float>(y1 + 1);
+    for (int y = y0; y <= y1; ++y)
+        for (int x = x0; x <= x1; ++x) {
+            const float px = x + 0.5f, py = y + 0.5f;
+            const float cx = px < L + r ? L + r : (px > R - r ? R - r : px);
+            const float cy = py < T + r ? T + r : (py > B - r ? B - r : py);
+            if (cx == px || cy == py) continue; // not in a corner
+            const float d = std::sqrt((px - cx) * (px - cx) + (py - cy) * (py - cy));
+            const float cover = std::clamp(r - d + 0.5f, 0.0f, 1.0f);
+            if (cover >= 1.0f) continue;
+            uint8_t* q = &p.px[(static_cast<size_t>(y) * w + x) * 4];
+            for (int k = 0; k < 4; ++k) q[k] = static_cast<uint8_t>(q[k] * cover + 0.5f);
+        }
+}
+
+bool FactoryIcon(const std::wstring& parsingName, int px, IconPixels& out) {
     ComPtr<IShellItemImageFactory> factory;
     if (FAILED(SHCreateItemFromParsingName(parsingName.c_str(), nullptr, IID_PPV_ARGS(&factory)))) return false;
     HBITMAP hb = nullptr;
     SIZE size = {px, px};
-    if (FAILED(factory->GetImage(size, SIIGBF_ICONONLY, &hb)) || !hb) return SystemListIcon(parsingName, px, out);
+    if (FAILED(factory->GetImage(size, SIIGBF_ICONONLY, &hb)) || !hb) return false;
     bool alpha = true;
     const bool ok = HBitmapToPixels(hb, out, &alpha);
     DeleteObject(hb);
     if (ok && !alpha) {
         // No transparency in the picture: the icon's mask knows the shape.
         IconPixels better;
-        if (SystemListIcon(parsingName, px, better)) out = std::move(better);
+        if (SystemListIcon(parsingName, px, better) && HasShape(better)) out = std::move(better);
     }
-    return ok || !out.Empty();
+    return ok && HasShape(out);
+}
+
+// The icon resource inside a program file, at the size asked for (Windows scales the nearest).
+bool FileIcon(const std::wstring& path, int px, IconPixels& out) {
+    HICON icon = nullptr;
+    UINT id = 0;
+    if (PrivateExtractIconsW(path.c_str(), 0, px, px, &icon, &id, 1, LR_DEFAULTCOLOR) != 1 || !icon) return false;
+    const bool ok = HIconToPixels(icon, out);
+    DestroyIcon(icon);
+    return ok && HasShape(out);
+}
+} // namespace
+
+void RoundSquareCorners(IconPixels& p) { RoundSquareCornersImpl(p); }
+
+bool LoadIcon(const std::wstring& parsingName, int px, IconPixels& out) {
+    out = IconPixels{};
+    bool ok = FactoryIcon(parsingName, px, out);
+    if (!ok) ok = SystemListIcon(parsingName, px, out) && HasShape(out);
+    if (!ok && EndsWithI(parsingName, L"\\explorer.exe"))
+        ok = FactoryIcon(L"shell:AppsFolder\\Microsoft.Windows.Explorer", px, out);
+    if (!ok && (EndsWithI(parsingName, L".exe") || EndsWithI(parsingName, L".dll") || EndsWithI(parsingName, L".ico")))
+        ok = FileIcon(parsingName, px, out);
+    if (!ok && EndsWithI(parsingName, L".lnk")) {
+        const std::wstring target = ResolveShortcut(parsingName);
+        if (!target.empty() && !EndsWithI(target, L".lnk")) return LoadIcon(target, px, out);
+    }
+    if (!ok) {
+        out = IconPixels{};
+        return false;
+    }
+    RoundSquareCornersImpl(out);
+    return true;
 }
 
 void LaunchAsync(const std::wstring& entry) {
@@ -490,6 +575,8 @@ void ScanStartMenu(const std::wstring& dir, int depth, std::vector<InstalledApp>
             continue;
         a.entry = full;
         a.icon = full;
+        const std::wstring target = EndsWithI(n, L".lnk") ? ResolveShortcut(full) : full;
+        if (!IsRealApp(a.name, target)) continue;
         if (seen.count(a.lower)) continue;
         seen[a.lower] = true;
         out.push_back(std::move(a));
@@ -497,6 +584,16 @@ void ScanStartMenu(const std::wstring& dir, int depth, std::vector<InstalledApp>
     FindClose(h);
 }
 
+} // namespace
+
+std::vector<InstalledApp> IndexStartMenuFolder(const std::wstring& dir) {
+    std::vector<InstalledApp> out;
+    std::unordered_map<std::wstring, bool> seen;
+    ScanStartMenu(dir, 0, out, seen);
+    return out;
+}
+
+namespace {
 std::vector<InstalledApp> IndexStartMenu() {
     std::vector<InstalledApp> out;
     std::unordered_map<std::wstring, bool> seen;
@@ -519,8 +616,187 @@ std::vector<InstalledApp> IndexInstalledApps() {
     return out;
 }
 
+namespace {
+const PROPERTYKEY kPkeyLinkTarget = {{0xb9b4b3fc, 0x2b51, 0x4a42, {0xb5, 0xd8, 0x32, 0x41, 0x46, 0xaf, 0xcf, 0x25}}, 2};
+
+std::wstring ItemString(IShellItem* item, const PROPERTYKEY& key) {
+    ComPtr<IShellItem2> i2;
+    if (FAILED(item->QueryInterface(IID_PPV_ARGS(&i2)))) return L"";
+    PWSTR v = nullptr;
+    std::wstring out;
+    if (SUCCEEDED(i2->GetString(key, &v)) && v) {
+        out = v;
+        CoTaskMemFree(v);
+    }
+    return out;
+}
+
+bool ContainsAny(const std::wstring& s, std::initializer_list<const wchar_t*> words) {
+    for (const wchar_t* w : words)
+        if (s.find(w) != std::wstring::npos) return true;
+    return false;
+}
+
+std::wstring Expand(const std::wstring& s) {
+    wchar_t buf[MAX_PATH * 2] = {};
+    if (ExpandEnvironmentStringsW(s.c_str(), buf, static_cast<DWORD>(std::size(buf)))) return buf;
+    return s;
+}
+} // namespace
+
+// Whether Start's list entry is something people open as an app (true), or a tool, help file,
+// uninstaller, web link or folder that Windows 11's Start keeps out of "All apps" (false).
+bool IsRealApp(const std::wstring& name, const std::wstring& target) {
+    const std::wstring n = ToLower(name);
+    if (n.empty()) return false;
+    // Uninstallers, help, documents and links.
+    if (ContainsAny(n, {L"uninstall", L"hapus instalan", L"readme", L"read me", L"documentation", L"release notes",
+                        L"user guide", L"user manual", L"license", L"website", L"web site", L"online help", L"help and support",
+                        L"what's new", L"changelog"}))
+        return false;
+    if (n == L"help" || EndsWithI(n, L" help")) return false;
+    // Developer kit tools (Windows SDK, Visual Studio command prompts) that Start lists in folders.
+    if (ContainsAny(n, {L"application verifier", L"debuggable package manager", L"developer command prompt",
+                        L"developer powershell", L"native tools command prompt", L"cross tools command prompt",
+                        L"windows app cert kit", L"windows kits"}))
+        return false;
+    // A bare number is a game's folder or id, not an app.
+    if (std::all_of(n.begin(), n.end(), [](wchar_t c) { return c >= L'0' && c <= L'9'; })) return false;
+    if (target.empty()) return true; // Store apps and apps that registered an id
+    const std::wstring t = ToLower(Expand(target));
+    for (const wchar_t* ext : {L".url", L".chm", L".txt", L".htm", L".html", L".pdf", L".rtf", L".md", L".msc", L".hlp", L".ini", L".log"})
+        if (EndsWithI(t, ext)) return false;
+    if (StartsWithI(t, L"http:") || StartsWithI(t, L"https:")) return false;
+    const DWORD attr = GetFileAttributesW(t.c_str());
+    if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) return false;
+    // Windows Tools (Disk Cleanup, Event Viewer, Defragment...): Windows 11's Start groups these
+    // into one "Windows Tools" entry instead of listing them as apps.
+    wchar_t sys[MAX_PATH] = {}, wow[MAX_PATH] = {}, win[MAX_PATH] = {};
+    GetSystemDirectoryW(sys, MAX_PATH);
+    GetSystemWow64DirectoryW(wow, MAX_PATH);
+    GetWindowsDirectoryW(win, MAX_PATH);
+    const std::wstring sysDir = ToLower(sys) + L"\\", wowDir = ToLower(wow) + L"\\", winDir = ToLower(win) + L"\\";
+    const bool inWinRoot = win[0] && StartsWithI(t, winDir) && t.find(L'\\', winDir.size()) == std::wstring::npos;
+    const bool inSystem = (sys[0] && StartsWithI(t, sysDir)) || (wow[0] && StartsWithI(t, wowDir)) || inWinRoot;
+    if (inSystem) {
+        const std::wstring file = t.substr(t.rfind(L'\\') + 1);
+        static const wchar_t* keep[] = {L"control.exe", L"taskmgr.exe", L"notepad.exe", L"mspaint.exe", L"snippingtool.exe",
+                                        L"magnify.exe", L"osk.exe", L"narrator.exe", L"calc.exe", L"write.exe", L"charmap.exe",
+                                        L"explorer.exe"};
+        for (const wchar_t* k : keep)
+            if (file == k) return true;
+        return false;
+    }
+    return true;
+}
+
+namespace {
+bool IsSep(wchar_t c) { return !(iswalnum(c)); }
+
+std::vector<std::wstring> Words(const std::wstring& s) {
+    std::vector<std::wstring> out;
+    std::wstring cur;
+    for (wchar_t c : s) {
+        if (IsSep(c)) {
+            if (!cur.empty()) out.push_back(cur), cur.clear();
+        } else cur += c;
+    }
+    if (!cur.empty()) out.push_back(cur);
+    return out;
+}
+
+// Optimal string alignment distance, capped: returns cap+1 once it is over.
+int EditDistance(const std::wstring& a, const std::wstring& b, int cap) {
+    const size_t n = a.size(), m = b.size();
+    if (static_cast<int>(n > m ? n - m : m - n) > cap) return cap + 1;
+    std::vector<std::vector<int>> d(n + 1, std::vector<int>(m + 1));
+    for (size_t i = 0; i <= n; ++i) d[i][0] = static_cast<int>(i);
+    for (size_t j = 0; j <= m; ++j) d[0][j] = static_cast<int>(j);
+    for (size_t i = 1; i <= n; ++i)
+        for (size_t j = 1; j <= m; ++j) {
+            const int cost = a[i - 1] == b[j - 1] ? 0 : 1;
+            d[i][j] = std::min({d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost});
+            if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) d[i][j] = std::min(d[i][j], d[i - 2][j - 2] + 1);
+        }
+    return d[n][m];
+}
+
+int WordScore(const std::wstring& name, const std::vector<std::wstring>& words, const std::wstring& q) {
+    const int len = static_cast<int>(name.size());
+    if (name.compare(0, q.size(), q) == 0) return 1000 - len;
+    for (size_t i = 0; i < words.size(); ++i)
+        if (words[i].compare(0, q.size(), q) == 0) return 800 - static_cast<int>(i) * 4 - len;
+    const size_t pos = name.find(q);
+    if (pos != std::wstring::npos) return 600 - static_cast<int>(pos) - len;
+    return 0;
+}
+} // namespace
+
+int MatchScore(const std::wstring& rawName, const std::wstring& rawQuery) {
+    const std::wstring name = ToLower(rawName);
+    std::wstring q = ToLower(rawQuery);
+    while (!q.empty() && q.back() == L' ') q.pop_back();
+    while (!q.empty() && q.front() == L' ') q.erase(0, 1);
+    if (q.empty() || name.empty()) return 0;
+    const std::vector<std::wstring> words = Words(name);
+    if (int s = WordScore(name, words, q)) return s;
+    // Every word of the search somewhere in the name ("chrome google", "code visual").
+    const std::vector<std::wstring> qw = Words(q);
+    if (qw.size() > 1) {
+        int total = 0;
+        bool all = true;
+        for (const auto& w : qw) {
+            const int s = WordScore(name, words, w);
+            if (!s) {
+                all = false;
+                break;
+            }
+            total += s;
+        }
+        if (all) return 500 + total / static_cast<int>(qw.size() * 4);
+    }
+    // Letters in order ("vsc" -> "visual studio code"), starting at a word start.
+    {
+        std::wstring flat;
+        std::vector<bool> start;
+        for (size_t i = 0; i < name.size(); ++i) {
+            if (IsSep(name[i])) continue;
+            start.push_back(i == 0 || IsSep(name[i - 1]));
+            flat += name[i];
+        }
+        std::wstring fq;
+        for (wchar_t c : q)
+            if (!IsSep(c)) fq += c;
+        size_t j = 0;
+        int bonus = 0;
+        bool firstAtStart = false;
+        for (size_t i = 0; i < flat.size() && j < fq.size(); ++i)
+            if (flat[i] == fq[j]) {
+                if (start[i]) bonus += 20;
+                if (j == 0) firstAtStart = start[i];
+                ++j;
+            }
+        if (!fq.empty() && j == fq.size() && firstAtStart && (fq.size() <= 4 || bonus >= 40))
+            return 300 + bonus - static_cast<int>(name.size());
+    }
+    // One typo in a word ("chorme", "notpad"): compare with the start of each word.
+    if (q.size() >= 4 && qw.size() == 1) {
+        const int cap = q.size() >= 8 ? 2 : 1;
+        for (size_t i = 0; i < words.size(); ++i) {
+            const std::wstring& w = words[i];
+            const std::wstring head = w.substr(0, std::min(w.size(), q.size()));
+            const std::wstring head1 = w.substr(0, std::min(w.size(), q.size() + 1));
+            const int d = std::min(EditDistance(head, q, cap), EditDistance(head1, q, cap));
+            if (d <= cap && head.size() + 1 >= q.size()) return 200 - d * 40 - static_cast<int>(i) * 4 - static_cast<int>(name.size());
+        }
+    }
+    return 0;
+}
+
 std::vector<InstalledApp> IndexAppsFolder() {
-    // shell:AppsFolder lists everything Start shows: desktop apps and Store apps.
+    // shell:AppsFolder lists everything Start knows: desktop apps from the per-user and all-users
+    // Start menu folders, and Store apps. Each entry is opened as shell:AppsFolder\<its id>, the
+    // same way Start opens it.
     static const GUID kAppsFolder = {0x1e87508d, 0x89c2, 0x42f0, {0x8a, 0x7e, 0x64, 0x5a, 0x0f, 0x50, 0xca, 0x58}};
     static const GUID kBhidEnumItems = {0x94f60519, 0x2850, 0x4924, {0xaa, 0x5a, 0xd1, 0x5e, 0x84, 0x86, 0x80, 0x39}};
     std::vector<InstalledApp> out;
@@ -535,46 +811,33 @@ std::vector<InstalledApp> IndexAppsFolder() {
         if (items->Next(1, &item, &got) != S_OK || !got) break;
         PWSTR name = nullptr, parsing = nullptr;
         if (FAILED(item->GetDisplayName(SIGDN_NORMALDISPLAY, &name)) || !name) continue;
-        if (FAILED(item->GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING, &parsing)) || !parsing) {
+        if (FAILED(item->GetDisplayName(SIGDN_PARENTRELATIVEPARSING, &parsing)) || !parsing) {
             CoTaskMemFree(name);
             continue;
         }
         InstalledApp a;
         a.name = name;
-        std::wstring p = parsing;
+        const std::wstring p = parsing;
         CoTaskMemFree(name);
         CoTaskMemFree(parsing);
-        // Skip uninstallers and help files that Start lists next to apps.
-        std::wstring lowerName = ToLower(a.name);
-        if (lowerName.find(L"uninstall") != std::wstring::npos || lowerName.find(L"hapus instalan") != std::wstring::npos)
-            continue;
-        if (EndsWithI(p, L".url") || EndsWithI(p, L".chm") || EndsWithI(p, L".txt") || EndsWithI(p, L".html") ||
-            EndsWithI(p, L".pdf"))
-            continue;
-        if (p.size() > 2 && (p[1] == L':' || p[0] == L'\\')) {
-            a.entry = p;
-        } else if (p.find(L'!') != std::wstring::npos || p.find(L'_') != std::wstring::npos ||
-                   p.find(L'.') != std::wstring::npos) {
-            // A Store app id, or a known-folder path such as {6D80...}\\app.exe.
-            if (p[0] == L'{') {
-                wchar_t expanded[MAX_PATH * 2] = {};
-                // Resolve known-folder ids by letting the shell give us the file system path.
-                PWSTR fs = nullptr;
-                if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &fs)) && fs) {
-                    a.entry = fs;
-                    CoTaskMemFree(fs);
-                } else {
-                    a.entry = std::wstring(kAumidPrefix) + p;
-                }
-                (void)expanded;
-            } else {
-                a.entry = std::wstring(kAumidPrefix) + p;
+        if (p.empty()) continue;
+        std::wstring target = ItemString(item.Get(), kPkeyLinkTarget);
+        // A desktop app without its own id is listed by its path, often under a known folder
+        // ({GUID}\Vendor\app.exe); the file system path lets the dock match it to its windows.
+        std::wstring path;
+        if (p.size() > 2 && (p[1] == L':' || p[0] == L'\\')) path = p;
+        else if (p[0] == L'{') {
+            PWSTR fs = nullptr;
+            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &fs)) && fs) {
+                path = fs;
+                CoTaskMemFree(fs);
             }
-        } else {
-            continue;
         }
+        if (target.empty() && !path.empty()) target = path;
+        if (!IsRealApp(a.name, target)) continue;
+        a.entry = !path.empty() ? path : std::wstring(kAumidPrefix) + p;
         a.icon = L"shell:AppsFolder\\" + p;
-        a.lower = lowerName;
+        a.lower = ToLower(a.name);
         const std::wstring key = ToLower(a.entry);
         if (seen.count(key)) continue;
         seen[key] = true;

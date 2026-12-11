@@ -359,6 +359,9 @@ void ImmSurface::DrawGlass(ID2D1DeviceContext* dc, glass::Cache& cache, const D2
     s.shadow = shadow;
     s.shadowSize *= scale_;
     s.tint = mc::Clamp(s.tint + tintBoost, 0, 1);
+    // Full-screen glass (radius 0, like the launcher grid) has no edge to light: a rim there
+    // would draw a square frame around the screen.
+    if (radius <= 0) s.rim = false;
     D2D1_MATRIX_3X2_F old;
     dc->GetTransform(&old);
     dc->SetTransform(D2D1::Matrix3x2F::Identity());

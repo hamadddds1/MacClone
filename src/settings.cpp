@@ -1171,7 +1171,7 @@ void SettingsWindow::PageAbout(ID2D1DeviceContext* dc) {
     if (InView(r)) {
         IconMacClone(dc, D2D1::RectF(r.left + 20, r.top + 20, r.left + 120, r.top + 120));
         Text(dc, L"MacClone", D2D1::RectF(r.left + 140, r.top + 28, r.right - 20, r.top + 60), 24.0f, th.text, ui::kLeft, DWRITE_FONT_WEIGHT_BOLD);
-        Text(dc, mc::T(L"Versi 2.2", L"Version 2.2"), D2D1::RectF(r.left + 140, r.top + 62, r.right - 20, r.top + 82), 13.0f, th.text2);
+        Text(dc, mc::T(L"Versi 2.3", L"Version 2.3"), D2D1::RectF(r.left + 140, r.top + 62, r.right - 20, r.top + 82), 13.0f, th.text2);
         Text(dc, mc::T(L"Dibuat dari nol dengan C++ dan Direct2D", L"Built from scratch in C++ and Direct2D"),
              D2D1::RectF(r.left + 140, r.top + 84, r.right - 20, r.top + 104), 12.0f, th.text3);
     }

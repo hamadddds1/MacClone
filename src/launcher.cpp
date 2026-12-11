@@ -149,27 +149,7 @@ std::wstring UrlEncode(const std::wstring& s) {
     return out;
 }
 
-// Higher is better; 0 means no match.
-int Score(const std::wstring& name, const std::wstring& q) {
-    if (q.empty()) return 0;
-    if (name.compare(0, q.size(), q) == 0) return 1000 - static_cast<int>(name.size());
-    // Start of a word.
-    for (size_t i = 1; i < name.size(); ++i)
-        if ((name[i - 1] == L' ' || name[i - 1] == L'-' || name[i - 1] == L'.') && name.compare(i, q.size(), q) == 0)
-            return 800 - static_cast<int>(name.size());
-    const size_t pos = name.find(q);
-    if (pos != std::wstring::npos) return 600 - static_cast<int>(pos) - static_cast<int>(name.size());
-    // Letters in order ("vsc" -> "Visual Studio Code"), counting word starts.
-    size_t j = 0;
-    int bonus = 0;
-    for (size_t i = 0; i < name.size() && j < q.size(); ++i)
-        if (name[i] == q[j]) {
-            if (i == 0 || name[i - 1] == L' ') bonus += 20;
-            ++j;
-        }
-    if (j == q.size() && bonus >= 20 * static_cast<int>(std::min<size_t>(q.size(), 2))) return 300 + bonus - static_cast<int>(name.size());
-    return 0;
-}
+int Score(const std::wstring& name, const std::wstring& q) { return apps::MatchScore(name, q); }
 } // namespace
 
 bool Launcher::Create() {
@@ -516,11 +496,8 @@ void Launcher::DrawAppIcon(ID2D1DeviceContext* dc, int app, const D2D1_RECT_F& r
     if (bmp) {
         dc->DrawBitmap(bmp.Get(), r, 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
     } else {
-        // Placeholder until the icon arrives: a tile with the first letter.
-        const auto& th = Th();
-        FillRR(dc, r, (r.right - r.left) * 0.22f, th.dark ? Rgba(255, 255, 255, 0.14f) : Rgba(0, 0, 0, 0.08f));
-        const std::wstring letter = apps_[app].name.substr(0, 1);
-        Text(dc, letter, r, (r.bottom - r.top) * 0.45f, th.text2, ui::kCenter, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        // A generic app icon until the app's own arrives (or if Windows has none for it).
+        IconGenericApp(dc, r);
         if (iconBmp_.size() == apps_.size() && indexing_) Repaint(); // keep checking while icons load
     }
 }
@@ -598,9 +575,12 @@ void Launcher::DrawGrid(ID2D1DeviceContext* dc) {
             const D2D1_RECT_F cell = D2D1::RectF(x + 8, y + 4, x + cellW - 8, y + cellH - 4);
             const int id = kLGrid0 + app;
             const bool hot = std::fabs(shift) < 1 && HitArea(id, cell);
-            const float s = 72 * (Pressed(id) ? 0.92f : 1.0f);
+            // Hover and press ease in and out instead of switching on and off.
+            const float hov = Anim(id + 5000000, hot ? 1.0f : 0.0f, 22.0f);
+            const float press = Spring(id + 6000000, Pressed(id) ? 1.0f : 0.0f, 30.0f, 0.8f);
+            const float s = 72 * (1.0f - 0.08f * press + 0.03f * hov);
             const float cx = x + cellW / 2, iy = y + 14 + (72 - s) / 2;
-            if (hot) FillRR(dc, cell, 16, Rgba(255, 255, 255, 0.10f));
+            if (hov > 0.01f) FillRR(dc, cell, 18, Rgba(255, 255, 255, 0.10f * hov));
             DrawAppIcon(dc, app, D2D1::RectF(cx - s / 2, iy, cx + s / 2, iy + s));
             Text(dc, apps_[app].name, D2D1::RectF(x + 6, y + 92, x + cellW - 6, y + 114), 12.5f, Rgba(255, 255, 255, 0.95f),
                  ui::kCenter);

@@ -103,6 +103,11 @@ public:
     void ReindexApps();
     void RestoreTaskbarNow();
     void RunBenchmark();
+    // The installer and uninstaller always use the dark look, whatever Windows uses.
+    void ForceDark() {
+        forceDark_ = true;
+        UpdateTheme();
+    }
 
 private:
     static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l);
@@ -133,6 +138,7 @@ private:
     int exitCode_ = 0;
     bool dark_ = true;
     bool tool_ = false;
+    bool forceDark_ = false;
     bool fullscreen_ = false;
     bool game_ = false;
     bool glassDirty_ = true;

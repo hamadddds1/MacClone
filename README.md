@@ -1,4 +1,4 @@
-# MacClone 2.2.0
+# MacClone 2.3.0
 
 A macOS-inspired desktop shell for Windows 10/11, written in C++ (Direct2D + DirectComposition).
 It replaces the Windows taskbar while it runs and gives it back when it stops.
@@ -6,6 +6,22 @@ It replaces the Windows taskbar while it runs and gives it back when it stops.
 "Mac" and "macOS" are trademarks of Apple Inc. MacClone is an independent project, not made by or
 affiliated with Apple. It uses no Apple icons, fonts, wallpapers or sounds: every icon and glyph is
 drawn in code (src/ui.cpp, src/dock.cpp, res/macclone.ico from tools/make_icons.py).
+
+## What's new in 2.3
+
+- **App list works like the Start menu.** The launcher reads the same list Windows' Start menu
+  uses (installed desktop and Store apps, Chrome included) and leaves out uninstallers, help files,
+  web links, SDK tools and folders. Search ignores case, matches word starts and initials, and
+  forgives one typo ("chorme" finds Chrome).
+- **Menus open right under their menu bar item**, with no gap, and grow out of the item they belong to.
+- **Dock icons are Windows' own icons**, loaded at high resolution, with retries if Windows is slow
+  at start-up. Downloads and Trash use Windows' icons too. A missing icon now shows a neutral app
+  icon instead of an empty grey tile.
+- **Rounded everywhere.** Square app icons get rounded corners, and the square frame around the
+  full-screen launcher is gone.
+- **Dark installer and uninstaller**, with switches, gradient buttons and a progress bar, plus a new
+  dark MacClone icon for the app, setup and restore tool.
+- **Smoother animations** for launcher hover and press, menu open and close, and installer buttons.
 
 ## What's new in 2.2
 
@@ -171,7 +187,7 @@ installed that you may use, pick it in that menu.
 - Output: `build/MacClone.exe` and `build/MacCloneSetup.exe` (the same program with MacClone.exe embedded).
 - GitHub Actions (`.github/workflows/build.yml`) builds both on every push and pull request on
   Ubuntu 24.04 with MinGW-w64 and uploads them as the run's artifact (with SHA-256 sums). Pushing
-  a tag like `v2.2.0` also creates a release with `MacCloneSetup.exe` attached.
+  a tag like `v2.3.0` also creates a release with `MacCloneSetup.exe` attached.
 
 ## Tests (run in Wine 9 on Linux, software rendering)
 

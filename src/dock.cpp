@@ -18,6 +18,9 @@ const UINT_PTR kTimerRefresh = 1;
 const UINT_PTR kTimerHide = 2;
 const UINT_PTR kTimerTrash = 3;
 const UINT_PTR kTimerBg = 4;
+const UINT_PTR kTimerIcons = 5;
+// Waits before loading a missing icon again: right after logon the shell may not answer yet.
+const UINT kIconRetryMs[] = {1500, 4000, 10000, 30000, 60000};
 const UINT kMsgTrashChanged = WM_APP + 60;
 
 bool SameRects(const std::vector<RECT>& a, const std::vector<RECT>& b) {
@@ -73,8 +76,10 @@ Dock::Item Dock::MakeSpecial(Kind k) {
     it.kind = k;
     it.pinned = true;
     if (k == Kind::Apps) it.name = L"Apps";
-    if (k == Kind::Downloads) it.name = mc::T(L"Unduhan", L"Downloads");
-    if (k == Kind::Trash) it.name = mc::T(L"Sampah", L"Trash");
+    // Downloads and Trash wear Windows' own folder and Recycle Bin icons; the drawn ones are
+    // only shown until those load (or if they never do).
+    if (k == Kind::Downloads) it.name = mc::T(L"Unduhan", L"Downloads"), it.iconSource = apps::DownloadsDir();
+    if (k == Kind::Trash) it.name = mc::T(L"Sampah", L"Trash"), it.iconSource = apps::RecycleBinParsingName();
     return it;
 }
 
@@ -103,7 +108,7 @@ void Dock::BuildItems() {
     if (c.showTrash) items_.push_back(MakeSpecial(Kind::Trash));
     std::vector<uint64_t> ids;
     for (auto& it : items_)
-        if (it.kind == Kind::App && it.icon.Empty()) ids.push_back(it.id);
+        if (!it.iconSource.empty() && it.icon.Empty()) ids.push_back(it.id);
     RequestIcons(ids);
 }
 
@@ -118,10 +123,10 @@ void Dock::RequestIcons(const std::vector<uint64_t>& ids) {
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         for (const auto& j : jobs) {
             IconPixels p;
-            if (apps::LoadIcon(j.second, px, p)) {
-                std::lock_guard<std::mutex> lock(iconMu_);
-                loaded_.emplace_back(j.first, std::move(p));
-            }
+            const bool ok = !j.second.empty() && apps::LoadIcon(j.second, px, p);
+            std::lock_guard<std::mutex> lock(iconMu_);
+            if (ok) loaded_.emplace_back(j.first, std::move(p));
+            else iconFailed_.push_back(j.first);
         }
         CoUninitialize();
         PostMessageW(notify, WM_MC_ICONS, 0, 0);
@@ -130,24 +135,66 @@ void Dock::RequestIcons(const std::vector<uint64_t>& ids) {
 
 void Dock::OnIconsLoaded() {
     std::vector<std::pair<uint64_t, IconPixels>> got;
+    std::vector<uint64_t> failed;
     {
         std::lock_guard<std::mutex> lock(iconMu_);
         got.swap(loaded_);
+        failed.swap(iconFailed_);
     }
     for (auto& g : got)
         if (Item* it = Find(g.first)) {
             it->icon = std::move(g.second);
             it->bmp.Reset();
             it->iconPx = iconPx_;
+            it->iconTries = 0;
         }
+    // A missing icon is tried again later instead of leaving an empty tile for good.
+    int fewest = -1;
+    for (uint64_t id : failed)
+        if (Item* it = Find(id)) {
+            if (!it->icon.Empty()) continue; // a size change keeps the old picture meanwhile
+            ++it->iconTries;
+            if (fewest < 0 || it->iconTries < fewest) fewest = it->iconTries;
+        }
+    if (fewest > 0 && hwnd_) {
+        const int n = static_cast<int>(std::size(kIconRetryMs));
+        SetTimer(hwnd_, kTimerIcons, kIconRetryMs[std::min(fewest, n) - 1], nullptr);
+    }
     dirty_ = true;
+}
+
+void Dock::RetryMissingIcons() {
+    std::vector<uint64_t> ids;
+    for (auto& it : items_)
+        if (!it.iconSource.empty() && it.icon.Empty() && !it.removing) ids.push_back(it.id);
+    RequestIcons(ids);
 }
 
 void Dock::ReloadIcons() {
     std::vector<uint64_t> ids;
     for (auto& it : items_)
-        if (it.kind == Kind::App) ids.push_back(it.id);
+        if (!it.iconSource.empty()) ids.push_back(it.id);
     RequestIcons(ids);
+}
+
+void Dock::TrashStateChanged(bool full) {
+    if (full == trashFull_) return;
+    trashFull_ = full;
+    // The Recycle Bin's own icon shows whether it is full; load it again.
+    for (auto& it : items_)
+        if (it.kind == Kind::Trash) RequestIcons({it.id});
+    dirty_ = true;
+}
+
+bool Dock::DrawIconBitmap(ID2D1DeviceContext* dc, Item& it, const D2D1_RECT_F& r) {
+    if (it.icon.Empty()) return false;
+    if (!it.bmp || it.bmpGen != Gfx::Get().Generation()) {
+        it.bmp = Gfx::Get().MakeBitmap(it.icon);
+        it.bmpGen = Gfx::Get().Generation();
+    }
+    if (!it.bmp) return false;
+    dc->DrawBitmap(it.bmp.Get(), r, 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+    return true;
 }
 
 int Dock::PinnedEnd() const {
@@ -320,6 +367,16 @@ bool Dock::TestPoint(int which, POINT* pt, std::wstring* name) {
         }
     }
     return false;
+}
+
+std::pair<int, int> Dock::IconsLoadedForTest() const {
+    int have = 0, total = 0;
+    for (const auto& it : items_) {
+        if (it.removing || it.iconSource.empty()) continue;
+        ++total;
+        if (!it.icon.Empty()) ++have;
+    }
+    return {have, total};
 }
 
 void Dock::Launch(Item& it) {
@@ -558,8 +615,7 @@ void Dock::OnDropFiles(HDROP drop) {
         op.pFrom = list.c_str();
         op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT;
         SHFileOperationW(&op);
-        trashFull_ = apps::RecycleBinHasItems();
-        dirty_ = true;
+        TrashStateChanged(apps::RecycleBinHasItems());
         return;
     }
     std::vector<uint64_t> fresh;
@@ -918,22 +974,15 @@ void Dock::DrawItem(ID2D1DeviceContext* dc, Item& it, const D2D1_RECT_F& r, floa
         IconApps(dc, r);
         break;
     case Kind::Downloads:
-        IconDownloads(dc, r);
+        if (!DrawIconBitmap(dc, it, r)) IconDownloads(dc, r);
         break;
     case Kind::Trash:
-        IconTrash(dc, r, trashFull_);
+        if (!DrawIconBitmap(dc, it, r)) IconTrash(dc, r, trashFull_);
         break;
     case Kind::App:
-        if (!it.bmp || it.bmpGen != Gfx::Get().Generation()) {
-            it.bmp = Gfx::Get().MakeBitmap(it.icon);
-            it.bmpGen = Gfx::Get().Generation();
-        }
-        if (it.bmp) {
-            dc->DrawBitmap(it.bmp.Get(), r, 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
-        } else {
-            const float rad = (r.right - r.left) * 0.2237f;
-            FillRR(dc, r, rad, App::Get().Dark() ? Rgba(255, 255, 255, 0.16f) : Rgba(0, 0, 0, 0.10f));
-        }
+        // Until Windows hands over the app's icon (or if it never does), a generic app icon
+        // stands in, so no tile is ever empty.
+        if (!DrawIconBitmap(dc, it, r)) IconGenericApp(dc, r);
         break;
     case Kind::Separator:
         break;
@@ -1054,11 +1103,10 @@ void Dock::OnTimer(UINT_PTR id) {
         if (hideTarget_ >= 1 || !App::Get().Cfg().autoHide) KillTimer(hwnd_, kTimerHide);
     } else if (id == kTimerTrash) {
         KillTimer(hwnd_, kTimerTrash);
-        const bool full = apps::RecycleBinHasItems();
-        if (full != trashFull_) {
-            trashFull_ = full;
-            dirty_ = true;
-        }
+        TrashStateChanged(apps::RecycleBinHasItems());
+    } else if (id == kTimerIcons) {
+        KillTimer(hwnd_, kTimerIcons);
+        RetryMissingIcons();
     }
 }
 

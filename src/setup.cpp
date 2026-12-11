@@ -539,7 +539,7 @@ bool Uninstall(const std::wstring& dirIn, const Options& o, Progress& pr) {
 
 // ---- the window ------------------------------------------------------------------------------
 
-const float kCardW = 520, kCardH = 372, kMargin = 30;
+const float kCardW = 560, kCardH = 404, kMargin = 34;
 const UINT WM_SETUP_SHOT = WM_APP + 50;
 
 enum Page { kWelcome = 0, kWorking = 1, kDone = 2, kFailed = 3 };
@@ -660,6 +660,8 @@ private:
         }
     }
     void PrimaryButton(ID2D1DeviceContext* dc, const D2D1_RECT_F& r, const std::wstring& text, bool danger);
+    void SecondaryButton(ID2D1DeviceContext* dc, const D2D1_RECT_F& r, const std::wstring& text);
+    void DrawCard(ID2D1DeviceContext* dc, const D2D1_RECT_F& card, double now);
     void DrawSteps(ID2D1DeviceContext* dc, float x, float y, float t);
     void DrawSuccess(ID2D1DeviceContext* dc, float cx, float cy, float t, bool ok);
     void DrawHeroIcon(ID2D1DeviceContext* dc, float cx, float cy, float size, float t);
@@ -679,17 +681,64 @@ private:
     glass::Cache cache_;
 };
 
-void SetupWindow::PrimaryButton(ID2D1DeviceContext* dc, const D2D1_RECT_F& r, const std::wstring& text, bool danger) {
-    if (!danger) {
-        Button(dc, kIdPrimary, r, text, true);
-        return;
+// A dark card of its own (not see-through), lit from the top by a slow, soft color glow.
+void SetupWindow::DrawCard(ID2D1DeviceContext* dc, const D2D1_RECT_F& card, double now) {
+    const float rad = 20;
+    DrawGlass(dc, cache_, card, rad, true, 0.5f); // the soft shadow around the card
+    auto base = Gradient(dc, D2D1::Point2F(0, card.top), D2D1::Point2F(0, card.bottom), Rgba(28, 29, 36, 0.97f), Rgba(14, 15, 19, 0.98f));
+    if (base) dc->FillRoundedRectangle(D2D1::RoundedRect(card, rad, rad), base.Get());
+    // Color light across the top, drifting slowly, fading to the card's own dark further down.
+    // Plain gradients inside the card's own rounded shape: nothing can spill past its corners.
+    {
+        const float w = card.right - card.left;
+        const float drift = static_cast<float>(std::sin(now * 0.35)) * w * 0.10f;
+        const D2D1_COLOR_F c0 = uninstall_ ? Rgba(255, 70, 90) : Rgba(60, 120, 255);
+        const D2D1_COLOR_F c1 = uninstall_ ? Rgba(255, 150, 60) : Rgba(160, 80, 255);
+        // Shapes that all start at the card's top edge and end lower and lower: where they
+        // overlap (near the top) the color is strongest, so it fades smoothly downward.
+        const int n = 32;
+        const float h = (card.bottom - card.top) * 0.62f;
+        auto hue = Gradient(dc, D2D1::Point2F(card.left + w * 0.05f + drift, 0), D2D1::Point2F(card.right - w * 0.05f + drift, 0),
+                            Alpha(c0, 0.022f), Alpha(c1, 0.020f));
+        for (int i = 0; i < n && hue; ++i) {
+            const float k = 1.0f - static_cast<float>(i) / n;
+            FillHalfRounded(dc, D2D1::RectF(card.left, card.top, card.right, card.top + h * k), rad, hue.Get(), true);
+        }
     }
+    // Edge: a light hairline that fades toward the bottom.
+    auto rim = Gradient(dc, D2D1::Point2F(0, card.top), D2D1::Point2F(0, card.bottom), Rgba(255, 255, 255, 0.16f), Rgba(255, 255, 255, 0.05f));
+    if (rim) dc->DrawRoundedRectangle(D2D1::RoundedRect(Inset(card, 0.5f, 0.5f), rad, rad), rim.Get(), 1.0f);
+}
+
+void SetupWindow::PrimaryButton(ID2D1DeviceContext* dc, const D2D1_RECT_F& r, const std::wstring& text, bool danger) {
     const bool hov = HitArea(kIdPrimary, r);
-    D2D1_COLOR_F bg = Th().danger;
-    if (Pressed(kIdPrimary)) bg = Alpha(bg, 0.8f);
-    else if (hov) bg = Alpha(bg, 0.92f);
-    FillRR(dc, r, 8, bg);
-    Text(dc, text, r, 13, Rgba(255, 255, 255), kCenter, DWRITE_FONT_WEIGHT_MEDIUM);
+    const float h = Anim(9101, hov ? 1.0f : 0.0f, 18.0f);
+    const float p = Spring(9102, Pressed(kIdPrimary) ? 1.0f : 0.0f, 34.0f, 0.8f);
+    const float k = 1.0f - 0.035f * p;
+    const float cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
+    const D2D1_RECT_F b = D2D1::RectF(cx - (r.right - r.left) / 2 * k, cy - (r.bottom - r.top) / 2 * k, cx + (r.right - r.left) / 2 * k,
+                                      cy + (r.bottom - r.top) / 2 * k);
+    const float rad = (b.bottom - b.top) / 2;
+    const D2D1_COLOR_F c0 = danger ? Rgba(255, 92, 92) : Rgba(76, 140, 255), c1 = danger ? Rgba(220, 48, 70) : Rgba(118, 84, 255);
+    // A soft glow under the button that grows on hover.
+    FillRR(dc, Inset(b, -3 - 3 * h, -3 - 3 * h), rad + 4, Alpha(danger ? c1 : c0, 0.10f + 0.14f * h));
+    auto g = Gradient(dc, D2D1::Point2F(b.left, b.top), D2D1::Point2F(b.right, b.bottom), c0, c1);
+    if (g) dc->FillRoundedRectangle(D2D1::RoundedRect(b, rad, rad), g.Get());
+    auto sheen = Gradient(dc, D2D1::Point2F(0, b.top), D2D1::Point2F(0, b.bottom), Rgba(255, 255, 255, 0.22f + 0.08f * h), Rgba(255, 255, 255, 0));
+    if (sheen) dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(b.left, b.top, b.right, (b.top + b.bottom) / 2 + 2), rad, rad), sheen.Get());
+    StrokeRR(dc, Inset(b, 0.5f, 0.5f), rad, Rgba(255, 255, 255, 0.18f));
+    Text(dc, text, b, 13.5f, Rgba(255, 255, 255), kCenter, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+}
+
+void SetupWindow::SecondaryButton(ID2D1DeviceContext* dc, const D2D1_RECT_F& r, const std::wstring& text) {
+    const bool hov = HitArea(kIdSecondary, r);
+    const float h = Anim(9103, hov ? 1.0f : 0.0f, 18.0f);
+    const float p = Spring(9104, Pressed(kIdSecondary) ? 1.0f : 0.0f, 34.0f, 0.8f);
+    const D2D1_RECT_F b = Inset(r, (r.right - r.left) * 0.0175f * p, (r.bottom - r.top) * 0.0175f * p);
+    const float rad = (b.bottom - b.top) / 2;
+    FillRR(dc, b, rad, Rgba(255, 255, 255, 0.07f + 0.06f * h));
+    StrokeRR(dc, Inset(b, 0.5f, 0.5f), rad, Rgba(255, 255, 255, 0.10f + 0.06f * h));
+    Text(dc, text, b, 13.5f, Rgba(255, 255, 255, 0.86f + 0.14f * h), kCenter, DWRITE_FONT_WEIGHT_MEDIUM);
 }
 
 void SetupWindow::DrawHeroIcon(ID2D1DeviceContext* dc, float cx, float cy, float size, float t) {
@@ -697,12 +746,17 @@ void SetupWindow::DrawHeroIcon(ID2D1DeviceContext* dc, float cx, float cy, float
     const float k = mc::EaseOutBack(mc::Clamp(t / 0.7f, 0, 1));
     const float s = size * (0.7f + 0.3f * k);
     const float a = mc::Clamp(t / 0.35f, 0, 1);
-    FillCircle(dc, cx, cy + s * 0.08f, s * 0.62f, Alpha(Th().accent, 0.10f * a));
+    {
+        // A slowly breathing glow behind the icon.
+        const float breathe = 0.85f + 0.15f * static_cast<float>(std::sin(mc::Now() * 1.6));
+        const D2D1_COLOR_F gc = uninstall_ ? Rgba(255, 80, 90, 0.42f * a * breathe) : Rgba(90, 110, 255, 0.46f * a * breathe);
+        SoftGlow(dc, cx, cy + s * 0.10f, s * 0.80f, s * 0.80f, Alpha(gc, 0.6f));
+    }
     if (a < 1) dc->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), a), nullptr);
     IconMacClone(dc, D2D1::RectF(cx - s / 2, cy - s / 2, cx + s / 2, cy + s / 2));
     if (uninstall_) {
         const float r = s * 0.17f, bx = cx + s * 0.36f, by = cy + s * 0.36f;
-        FillCircle(dc, bx, by, r + 2, Th().dark ? Rgba(40, 40, 46) : Rgba(255, 255, 255));
+        FillCircle(dc, bx, by, r + 2.5f, Rgba(20, 21, 27));
         FillCircle(dc, bx, by, r, Th().danger);
         Line(dc, D2D1::Point2F(bx - r * 0.5f, by), D2D1::Point2F(bx + r * 0.5f, by), Rgba(255, 255, 255), 2.2f);
     }
@@ -760,7 +814,7 @@ void SetupWindow::DrawUI(ID2D1DeviceContext* dc) {
     const auto& th = Th();
     const double now = mc::Now();
     const D2D1_RECT_F card = D2D1::RectF(kMargin, kMargin, Dw() - kMargin, Dh() - kMargin);
-    DrawGlass(dc, cache_, card, 18, true, 0.42f);
+    DrawCard(dc, card, now);
 
     // Reveal finished steps one at a time, at most one every 0.28 s, so each can be read.
     if (page_ == kWorking) {
@@ -778,7 +832,7 @@ void SetupWindow::DrawUI(ID2D1DeviceContext* dc) {
 
     // Close dot, macOS-style, top left.
     const bool canClose = page_ != kWorking;
-    const float dx = card.left + 18, dy = card.top + 18;
+    const float dx = card.left + 20, dy = card.top + 20;
     if (canClose) {
         const bool hov = HitArea(kIdClose, D2D1::RectF(dx - 9, dy - 9, dx + 9, dy + 9));
         FillCircle(dc, dx, dy, 6.5f, Rgba(255, 95, 87));
@@ -798,21 +852,22 @@ void SetupWindow::DrawUI(ID2D1DeviceContext* dc) {
         dc->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), e), nullptr);
     }
     const float cx = (card.left + card.right) / 2;
-    const float bw = 116, bh = 30, by = card.bottom - 22 - bh;
-    const D2D1_RECT_F prim = D2D1::RectF(card.right - 22 - bw, by, card.right - 22, by + bh);
-    const D2D1_RECT_F sec = D2D1::RectF(prim.left - 10 - 96, by, prim.left - 10, by + bh);
+    const float bw = 128, bh = 36, by = card.bottom - 26 - bh;
+    const D2D1_RECT_F prim = D2D1::RectF(card.right - 26 - bw, by, card.right - 26, by + bh);
+    const D2D1_RECT_F sec = D2D1::RectF(prim.left - 12 - 104, by, prim.left - 12, by + bh);
 
     if (page_ == kWelcome) {
-        DrawHeroIcon(dc, cx, card.top + 74, 76, static_cast<float>(now - opened_));
+        DrawHeroIcon(dc, cx, card.top + 82, 84, static_cast<float>(now - opened_));
         if (!uninstall_) {
-            Text(dc, update_ ? L"Update MacClone" : L"Install MacClone", D2D1::RectF(card.left, card.top + 122, card.right, card.top + 152),
-                 22, th.text, kCenter, DWRITE_FONT_WEIGHT_SEMI_BOLD, false, true);
-            Text(dc, L"A dock, menu bar, Control Center and launcher for Windows.  Version " MACCLONE_VERSION,
-                 D2D1::RectF(card.left + 30, card.top + 154, card.right - 30, card.top + 174), 12.5f, th.text2, kCenter);
-            // Options.
-            const D2D1_RECT_F box = D2D1::RectF(card.left + 40, card.top + 190, card.right - 40, card.top + 266);
-            FillRR(dc, box, 10, th.dark ? Rgba(255, 255, 255, 0.07f) : Rgba(255, 255, 255, 0.55f));
-            StrokeRR(dc, box, 10, th.dark ? Rgba(255, 255, 255, 0.08f) : Rgba(0, 0, 0, 0.07f));
+            Text(dc, update_ ? L"Update MacClone" : L"Install MacClone", D2D1::RectF(card.left, card.top + 136, card.right, card.top + 168),
+                 24, Rgba(255, 255, 255), kCenter, DWRITE_FONT_WEIGHT_SEMI_BOLD, false, true);
+            Text(dc, L"A dock, menu bar, Control Center and launcher for Windows  \x00B7  Version " MACCLONE_VERSION,
+                 D2D1::RectF(card.left + 30, card.top + 170, card.right - 30, card.top + 190), 12.5f, Rgba(255, 255, 255, 0.55f), kCenter);
+            // Options, as switches in a panel.
+            const D2D1_RECT_F box = D2D1::RectF(card.left + 44, card.top + 208, card.right - 44, card.top + 296);
+            FillRR(dc, box, 14, Rgba(255, 255, 255, 0.05f));
+            StrokeRR(dc, Inset(box, 0.5f, 0.5f), 14, Rgba(255, 255, 255, 0.08f));
+            dc->FillRectangle(D2D1::RectF(box.left + 16, box.top + 44, box.right - 16, box.top + 44.6f), Gfx::Get().Brush(Rgba(255, 255, 255, 0.07f)));
             struct Opt {
                 int id;
                 const wchar_t* label;
@@ -820,27 +875,27 @@ void SetupWindow::DrawUI(ID2D1DeviceContext* dc) {
             } opts[2] = {{kIdAutostart, L"Start MacClone when I sign in to Windows", opt_.autostart},
                          {kIdDesktop, L"Add a MacClone icon to the desktop", opt_.desktop}};
             for (int i = 0; i < 2; ++i) {
-                const float ry = box.top + 6 + i * 32;
-                const D2D1_RECT_F row = D2D1::RectF(box.left + 6, ry, box.right - 6, ry + 30);
-                Row(dc, opts[i].id, row, 7);
-                Check(dc, opts[i].id, D2D1::RectF(row.left + 10, ry + 7, row.left + 26, ry + 23), opts[i].on);
-                Text(dc, opts[i].label, D2D1::RectF(row.left + 36, ry, row.right - 8, ry + 30), 13, th.text);
+                const float ry = box.top + 4 + i * 44;
+                const D2D1_RECT_F row = D2D1::RectF(box.left + 4, ry, box.right - 4, ry + 40);
+                Row(dc, opts[i].id, row, 11);
+                Text(dc, opts[i].label, D2D1::RectF(row.left + 14, ry, row.right - 70, ry + 40), 13.5f, Rgba(255, 255, 255, 0.92f));
+                Toggle(dc, opts[i].id, D2D1::RectF(row.right - 54, ry + 9, row.right - 14, ry + 31), opts[i].on);
             }
             Text(dc, L"Installs for this Windows account only, no admin needed:  " + DefaultInstallDir(),
-                 D2D1::RectF(card.left + 40, card.top + 274, card.right - 40, card.top + 292), 11, th.text3, kCenter);
-            Button(dc, kIdSecondary, sec, L"Cancel");
+                 D2D1::RectF(card.left + 40, card.top + 304, card.right - 40, card.top + 322), 11, Rgba(255, 255, 255, 0.38f), kCenter);
+            SecondaryButton(dc, sec, L"Cancel");
             PrimaryButton(dc, prim, update_ ? L"Update" : L"Install", false);
         } else {
-            Text(dc, L"Remove MacClone?", D2D1::RectF(card.left, card.top + 122, card.right, card.top + 152), 22, th.text, kCenter,
+            Text(dc, L"Remove MacClone?", D2D1::RectF(card.left, card.top + 136, card.right, card.top + 168), 24, Rgba(255, 255, 255), kCenter,
                  DWRITE_FONT_WEIGHT_SEMI_BOLD, false, true);
             Text(dc,
                  L"This removes the app, its settings and logs, its shortcuts and its start-up entry. The Windows taskbar and any "
                  L"Windows setting MacClone changed are put back as they were.",
-                 D2D1::RectF(card.left + 54, card.top + 160, card.right - 54, card.top + 230), 13, th.text2, kCenter,
+                 D2D1::RectF(card.left + 60, card.top + 180, card.right - 60, card.top + 250), 13.5f, Rgba(255, 255, 255, 0.62f), kCenter,
                  DWRITE_FONT_WEIGHT_NORMAL, true);
-            Text(dc, L"Nothing outside MacClone's own files is touched.", D2D1::RectF(card.left + 40, card.top + 232, card.right - 40, card.top + 252),
-                 11.5f, th.text3, kCenter);
-            Button(dc, kIdSecondary, sec, L"Cancel");
+            Text(dc, L"Nothing outside MacClone's own files is touched.", D2D1::RectF(card.left + 40, card.top + 262, card.right - 40, card.top + 282),
+                 11.5f, Rgba(255, 255, 255, 0.38f), kCenter);
+            SecondaryButton(dc, sec, L"Cancel");
             PrimaryButton(dc, prim, L"Remove", true);
         }
     } else if (page_ == kWorking) {
@@ -848,17 +903,28 @@ void SetupWindow::DrawUI(ID2D1DeviceContext* dc) {
         const int n = uninstall_ ? kUninstallSteps : kInstallSteps;
         const float target = static_cast<float>(shown_) / n;
         const float prog = Anim(400, target, 7.0f);
-        const float ix = card.left + 64, iy = card.top + 78;
-        ArcStroke(dc, ix, iy, 34, 0, 359.9f, Alpha(th.text3, 0.25f), 3.0f);
-        ArcStroke(dc, ix, iy, 34, 90, 90 - 359.9f * prog, th.accent, 3.0f);
-        DrawHeroIcon(dc, ix, iy, 44, 10);
+        const float ix = card.left + 74, iy = card.top + 84;
+        const D2D1_COLOR_F ringC = uninstall_ ? Rgba(255, 90, 100) : Rgba(96, 130, 255);
+        ArcStroke(dc, ix, iy, 38, 0, 359.9f, Rgba(255, 255, 255, 0.08f), 4.0f);
+        if (prog > 0.002f) ArcStroke(dc, ix, iy, 38, 90, 90 - 359.9f * prog, ringC, 4.0f);
+        DrawHeroIcon(dc, ix, iy, 48, 10);
         Text(dc, uninstall_ ? L"Removing MacClone…" : (update_ ? L"Updating MacClone…" : L"Installing MacClone…"),
-             D2D1::RectF(card.left + 116, card.top + 56, card.right - 30, card.top + 84), 19, th.text, kLeft, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-             false, true);
+             D2D1::RectF(card.left + 132, card.top + 60, card.right - 30, card.top + 90), 21, Rgba(255, 255, 255), kLeft,
+             DWRITE_FONT_WEIGHT_SEMI_BOLD, false, true);
         wchar_t pct[32];
         swprintf(pct, 32, L"%d%%", static_cast<int>(prog * 100 + 0.5f));
-        Text(dc, pct, D2D1::RectF(card.left + 116, card.top + 84, card.right - 30, card.top + 102), 12.5f, th.text2);
-        DrawSteps(dc, card.left + 58, card.top + 140, t);
+        Text(dc, pct, D2D1::RectF(card.left + 132, card.top + 90, card.right - 30, card.top + 108), 12.5f, Rgba(255, 255, 255, 0.55f));
+        DrawSteps(dc, card.left + 64, card.top + 150, t);
+        // A thin glowing bar along the bottom of the card.
+        const D2D1_RECT_F track = D2D1::RectF(card.left + 40, card.bottom - 34, card.right - 40, card.bottom - 30);
+        FillRR(dc, track, 2, Rgba(255, 255, 255, 0.08f));
+        if (prog > 0.002f) {
+            const D2D1_RECT_F fill = D2D1::RectF(track.left, track.top, track.left + (track.right - track.left) * prog, track.bottom);
+            auto g = Gradient(dc, D2D1::Point2F(track.left, 0), D2D1::Point2F(track.right, 0), uninstall_ ? Rgba(255, 120, 80) : Rgba(76, 140, 255),
+                              uninstall_ ? Rgba(255, 70, 100) : Rgba(160, 90, 255));
+            FillRR(dc, Inset(fill, -2, -2), 4, Alpha(ringC, 0.18f));
+            if (g) dc->FillRoundedRectangle(D2D1::RoundedRect(fill, 2, 2), g.Get());
+        }
     } else if (page_ == kDone || page_ == kFailed) {
         bool ok = page_ == kDone;
         std::vector<std::wstring> removed, left;
@@ -868,7 +934,7 @@ void SetupWindow::DrawUI(ID2D1DeviceContext* dc) {
             left = pr_.leftovers;
             ok = left.empty();
         }
-        DrawSuccess(dc, cx, card.top + 72, t, ok);
+        DrawSuccess(dc, cx, card.top + 80, t, ok);
         std::wstring title, body;
         if (!uninstall_ && ok) {
             title = update_ ? L"MacClone is up to date" : L"MacClone is installed";
@@ -892,15 +958,16 @@ void SetupWindow::DrawUI(ID2D1DeviceContext* dc) {
             body = b;
         }
         const float ta = mc::Clamp((t - 0.25f) / 0.4f, 0, 1);
-        Text(dc, title, D2D1::RectF(card.left, card.top + 116, card.right, card.top + 146), 21, Alpha(th.text, ta), kCenter,
+        Text(dc, title, D2D1::RectF(card.left, card.top + 128, card.right, card.top + 160), 22, Alpha(Rgba(255, 255, 255), ta), kCenter,
              DWRITE_FONT_WEIGHT_SEMI_BOLD, false, true);
-        Text(dc, body, D2D1::RectF(card.left + 50, card.top + 150, card.right - 50, card.top + 200), 12.5f, Alpha(th.text2, ta), kCenter,
-             DWRITE_FONT_WEIGHT_NORMAL, true);
+        Text(dc, body, D2D1::RectF(card.left + 56, card.top + 164, card.right - 56, card.top + 218), 13, Alpha(Rgba(255, 255, 255, 0.62f), ta),
+             kCenter, DWRITE_FONT_WEIGHT_NORMAL, true);
         if (uninstall_) {
             // What was removed (and anything left), scrollable.
-            const D2D1_RECT_F box = D2D1::RectF(card.left + 30, card.top + 206, card.right - 30, by - 14);
+            const D2D1_RECT_F box = D2D1::RectF(card.left + 34, card.top + 222, card.right - 34, by - 16);
             HitArea(kIdList, box);
-            FillRR(dc, box, 10, th.dark ? Rgba(0, 0, 0, 0.18f) : Rgba(255, 255, 255, 0.55f));
+            FillRR(dc, box, 12, Rgba(255, 255, 255, 0.05f));
+            StrokeRR(dc, Inset(box, 0.5f, 0.5f), 12, Rgba(255, 255, 255, 0.07f));
             dc->PushAxisAlignedClip(Inset(box, 2, 2), D2D1_ANTIALIAS_MODE_ALIASED);
             std::vector<std::pair<std::wstring, bool>> lines;
             for (const auto& s : left) lines.push_back({s, false});
@@ -918,11 +985,12 @@ void SetupWindow::DrawUI(ID2D1DeviceContext* dc) {
             }
             dc->PopAxisAlignedClip();
         } else if (ok) {
-            const float ry = card.top + 222;
-            const D2D1_RECT_F row = D2D1::RectF(cx - 120, ry, cx + 120, ry + 30);
-            Row(dc, kIdLaunch, row, 7);
-            Check(dc, kIdLaunch, D2D1::RectF(row.left + 12, ry + 7, row.left + 28, ry + 23), launch_);
-            Text(dc, L"Open MacClone now", D2D1::RectF(row.left + 38, ry, row.right, ry + 30), 13, Alpha(th.text, ta));
+            const float ry = card.top + 238;
+            const D2D1_RECT_F row = D2D1::RectF(cx - 140, ry, cx + 140, ry + 42);
+            FillRR(dc, row, 12, Rgba(255, 255, 255, 0.05f * ta));
+            Row(dc, kIdLaunch, row, 12);
+            Text(dc, L"Open MacClone now", D2D1::RectF(row.left + 16, ry, row.right - 64, ry + 42), 13.5f, Alpha(Rgba(255, 255, 255, 0.92f), ta));
+            Toggle(dc, kIdLaunch, D2D1::RectF(row.right - 54, ry + 10, row.right - 14, ry + 32), launch_);
         }
         PrimaryButton(dc, prim, ok || uninstall_ ? L"Done" : L"Close", false);
     }
@@ -972,6 +1040,7 @@ std::unique_ptr<SetupWindow> g_window;
 int RunWindow(bool uninstall, const std::wstring& dir, const Options& o, const std::wstring& cmd) {
     const std::wstring shots = ArgAfter(cmd, L"--shots");
     if (!App::Get().InitTool(!shots.empty() || HasArg(cmd, L"--layered"))) return 3;
+    App::Get().ForceDark();
     g_window = std::make_unique<SetupWindow>(uninstall, dir);
     if (!g_window->Create(o)) return 3;
     if (!shots.empty()) g_window->StartShots(shots);

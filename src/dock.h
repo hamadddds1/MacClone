@@ -45,6 +45,9 @@ public:
     // For --selftest: the point (client pixels) to click on the Apps icon (which = 0) or the first
     // pinned app (which = 1), and how many launches the dock has started.
     bool TestPoint(int which, POINT* pt, std::wstring* name);
+    // Self-test: how many app tiles (pinned or running, plus Downloads and Trash) have their
+    // own icon loaded, out of how many.
+    std::pair<int, int> IconsLoadedForTest() const;
     int LaunchCount() const { return launches_; }
 
 private:
@@ -60,6 +63,7 @@ private:
         ComPtr<ID2D1Bitmap1> bmp;
         uint64_t bmpGen = 0;
         int iconPx = 0;
+        int iconTries = 0; // failed icon loads so far; a retry follows later
         float vis = 1.0f, offset = 0.0f, dot = 0.0f;
         double bounceStart = -1.0, bounceStopAt = 0.0;
         float prev = std::numeric_limits<float>::quiet_NaN();
@@ -70,6 +74,9 @@ private:
     Item MakeSpecial(Kind k);
     void BuildItems();
     void RequestIcons(const std::vector<uint64_t>& ids);
+    void RetryMissingIcons();
+    void TrashStateChanged(bool full);
+    bool DrawIconBitmap(ID2D1DeviceContext* dc, Item& it, const D2D1_RECT_F& r);
     void SavePinned();
     Item* Find(uint64_t id);
     int IndexOf(uint64_t id) const;
@@ -142,6 +149,7 @@ private:
     // Icons loaded on a worker thread.
     std::mutex iconMu_;
     std::vector<std::pair<uint64_t, IconPixels>> loaded_;
+    std::vector<uint64_t> iconFailed_; // ids whose icon could not be loaded this time
     std::vector<StackItem> folder_;
     bool folderPending_ = false;
     uint64_t folderFor_ = 0;

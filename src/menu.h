@@ -45,6 +45,13 @@ public:
     // Replaces the items of an open menu in place (same size and place), e.g. a live battery level.
     void Update(std::vector<MenuItem> items);
     bool IsOpen() const { return Visible() && !Closing(); }
+    // The menu panel on screen (pixels), without the room kept around it for the shadow.
+    RECT PanelRect() const {
+        const int m = static_cast<int>(kMargin * scale_);
+        RECT r = ScreenRect();
+        return RECT{r.left + m, r.top + m, r.right - m, r.bottom - m};
+    }
+    static constexpr float kMargin = 22;
     // Called when the menu closes (for the menu bar to clear its highlight).
     std::function<void()> onClosed;
     // Menu bar hook: while open, moving onto another menu title switches menus.

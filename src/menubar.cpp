@@ -85,6 +85,16 @@ void MenuBar::GlassRects(std::vector<RECT>& out) {
     if (Visible() && !suppressed_ && App::Get().Cfg().menuBarGlass) out.push_back(ScreenRect());
 }
 
+// The bottom-left corner of a bar item: menus hang from it with no gap, as on a Mac.
+POINT MenuBar::MenuAnchor(int id, float fallbackX) const {
+    auto it = itemRects_.find(id);
+    if (it != itemRects_.end()) return ToScreen(it->second.left, kBarH);
+    if (fallbackX >= 0) return ToScreen(fallbackX, kBarH);
+    POINT p;
+    GetCursorPos(&p);
+    return POINT{p.x, y_ + h_};
+}
+
 POINT MenuBar::PanelAnchor(int which) const {
     const D2D1_RECT_F r = which == 0 ? ccRect_ : clockRect_;
     return ToScreen(r.right, kBarH);
@@ -221,6 +231,7 @@ void MenuBar::DrawUI(ID2D1DeviceContext* dc) {
     const float pillY0 = 3, pillY1 = H - 3;
 
     auto pill = [&](int id, const D2D1_RECT_F& r) {
+        itemRects_[id] = r;
         const bool on = openId_ == id || Pressed(id);
         const float a = Anim(id + 70000, on ? 1.0f : (Hover(id) ? 0.45f : 0.0f), 30.0f);
         if (a > 0.01f) FillRR(dc, D2D1::RectF(r.left, pillY0, r.right, pillY1), 5, Alpha(hiBg, a));
@@ -381,7 +392,7 @@ void MenuBar::OpenTitle(int id) {
         if (next >= kBarTitle0 + static_cast<int>(titles_.size())) next = kBarLogo;
         OpenTitle(next);
     };
-    menu.Open(std::move(items), ToScreen(r.left, kBarH + 1));
+    menu.Open(std::move(items), ToScreen(r.left, kBarH));
     SetOpen(id);
 }
 
@@ -569,7 +580,7 @@ void MenuBar::OpenLogoMenu() {
     MenuPopup& menu = App::Get().Menu();
     menu.onClosed = [this] { SetOpen(-1); };
     menu.onSwitch = [this](int dir) { OpenTitle(dir > 0 ? kBarApp : kBarTitle0 + static_cast<int>(titles_.size()) - 1); };
-    menu.Open(std::move(m), ToScreen(10, kBarH + 1), false, 230);
+    menu.Open(std::move(m), MenuAnchor(kBarLogo, 10), false, 230);
     SetOpen(kBarLogo);
 }
 
@@ -620,7 +631,7 @@ void MenuBar::OpenAppMenu() {
     MenuPopup& menu = App::Get().Menu();
     menu.onClosed = [this] { SetOpen(-1); };
     menu.onSwitch = [this](int dir) { OpenTitle(dir > 0 ? kBarTitle0 : kBarLogo); };
-    menu.Open(std::move(m), ToScreen(42, kBarH + 1), false, 220);
+    menu.Open(std::move(m), MenuAnchor(kBarApp, 44), false, 220);
     SetOpen(kBarApp);
 }
 
@@ -662,11 +673,7 @@ void MenuBar::OnNetworks() {
     MenuPopup& menu = App::Get().Menu();
     menu.onClosed = [this] { SetOpen(-1); };
     menu.onSwitch = nullptr;
-    D2D1_RECT_F r = {};
-    (void)r;
-    POINT p;
-    GetCursorPos(&p);
-    menu.Open(std::move(m), POINT{p.x - static_cast<LONG>(20 * scale_), y_ + h_ + 1}, false, 260);
+    menu.Open(std::move(m), MenuAnchor(kBarWifi, -1), false, 260);
     SetOpen(kBarWifi);
 }
 
@@ -690,8 +697,6 @@ void MenuBar::OpenBatteryMenu() {
     MenuPopup& menu = App::Get().Menu();
     menu.onClosed = [this] { SetOpen(-1); };
     menu.onSwitch = nullptr;
-    POINT p;
-    GetCursorPos(&p);
-    menu.Open(std::move(m), POINT{p.x - static_cast<LONG>(20 * scale_), y_ + h_ + 1}, false, 220);
+    menu.Open(std::move(m), MenuAnchor(kBarBattery, -1), false, 220);
     SetOpen(kBarBattery);
 }

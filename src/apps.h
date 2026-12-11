@@ -57,10 +57,22 @@ void ShowInFolder(const std::wstring& path);
 void OpenRecycleBin();
 void EmptyRecycleBin(HWND owner);
 bool RecycleBinHasItems();
+const wchar_t* RecycleBinParsingName();
 
 // Installed apps (Start menu and Store apps). Slow: call on a worker thread.
 std::vector<InstalledApp> IndexInstalledApps();
 std::vector<InstalledApp> IndexAppsFolder();
+// Whether a Start entry (display name, shortcut target or "") is an app people open, rather
+// than an uninstaller, help file, web link, folder, SDK tool or Windows Tools item.
+bool IsRealApp(const std::wstring& name, const std::wstring& target);
+// How well a search matches an app name, both lower case; higher is better, 0 is no match.
+// Accepts prefixes, word starts, substrings, every word of a multi-word search, letters in
+// order ("vsc") and one typo in a word of four letters or more ("chorme").
+// Lists the apps in one Start menu folder the way the fallback index does (used by the self-test).
+std::vector<InstalledApp> IndexStartMenuFolder(const std::wstring& dir);
+// Gives a square icon (solid plate with sharp corners) the rounded corners of every other tile.
+void RoundSquareCorners(IconPixels& p);
+int MatchScore(const std::wstring& name, const std::wstring& query);
 
 // The user's Downloads folder.
 std::wstring DownloadsDir();

@@ -91,6 +91,13 @@ void GSparkles(ID2D1DeviceContext* dc, const D2D1_RECT_F& box, D2D1_COLOR_F c); 
 
 // Full-color icons -------------------------------------------------------------------------------
 void IconApps(ID2D1DeviceContext* dc, const D2D1_RECT_F& r);
+// A soft round glow (strongest at the center, fading to nothing at rx, ry), drawn as stacked
+// ellipses so it looks the same with every Direct2D version.
+void SoftGlow(ID2D1DeviceContext* dc, float cx, float cy, float rx, float ry, D2D1_COLOR_F c);
+// Fills a rectangle whose top corners (or bottom corners) are rounded and the others square.
+void FillHalfRounded(ID2D1DeviceContext* dc, const D2D1_RECT_F& r, float radius, ID2D1Brush* brush, bool roundTop);
+// Stand-in for an app whose own icon has not loaded: a rounded plate with a window on it.
+void IconGenericApp(ID2D1DeviceContext* dc, const D2D1_RECT_F& r);
 void IconDownloads(ID2D1DeviceContext* dc, const D2D1_RECT_F& r);
 void IconTrash(ID2D1DeviceContext* dc, const D2D1_RECT_F& r, bool full);
 void IconSettings(ID2D1DeviceContext* dc, const D2D1_RECT_F& r);

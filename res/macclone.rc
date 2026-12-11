@@ -1,5 +1,5 @@
 #include <winver.h>
-#define MACCLONE_VERSION_NUM 2,2,0,0
+#define MACCLONE_VERSION_NUM 2,3,0,0
 1 ICON "macclone.ico"
 2 ICON "restore.ico"
 1 24 "app.manifest"
@@ -15,9 +15,9 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "MacClone"
       VALUE "FileDescription", "MacClone - dock, menu bar and launcher for Windows"
-      VALUE "FileVersion", "2.2.0"
+      VALUE "FileVersion", "2.3.0"
       VALUE "ProductName", "MacClone"
-      VALUE "ProductVersion", "2.2.0"
+      VALUE "ProductVersion", "2.3.0"
       VALUE "LegalCopyright", "Original work. Mac and macOS are trademarks of Apple Inc.; MacClone is not affiliated with Apple."
       VALUE "OriginalFilename", "MacClone.exe"
     END
