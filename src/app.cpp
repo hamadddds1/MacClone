@@ -23,6 +23,7 @@
 #include "updater.h"
 #include "spotlight.h"
 #include "mission.h"
+#include "switcher.h"
 
 #include <dbt.h>
 #include <psapi.h>
@@ -238,7 +239,7 @@ std::vector<bt::Device> TestDevices() {
 const wchar_t* kSnapStages[] = {L"desktop",        L"controlcenter",  L"calendar",       L"calendar-open",  L"logomenu",       L"appmenu",        L"launcher-search", L"spotlight-settings", L"spotlight-convert", L"launcher-chrome",
                                 L"launcher-grid",  L"settings-modules", L"settings-look", L"settings-dock",  L"settings-notify", L"settings-winanim",
                                 L"settings-system", L"settings-about", L"banner",        L"alert",          L"intro-hello",
-                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
+                                L"intro-tips",     L"chat-empty",     L"chat-working",   L"chat-done",      L"chat-activity",  L"player",         L"update-available", L"update-progress",  L"update-done", L"bt-page", L"sound-page", L"bt-hud", L"bt-hud-off", L"bar-calm", L"bar-pop", L"bar-joining", L"bar-phones", L"bar-tray", L"dock-badges", L"mission", L"switcher", L"perf",           L"light-desktop",  L"light-controlcenter", L"light-settings", L"light-chat",     L"light-player"};
 
 const wchar_t* kPhaseNames[6] = {L"Dock: pointer sweeps (magnify)", L"Control Center + calendar open/close",
                                  L"Launcher grid: page slides",     L"Settings: page and module changes",
@@ -492,6 +493,7 @@ void App::Shutdown() {
     banner_.reset();
     launcher_.reset();
     mission_.reset();
+    switcher_.reset();
     cal_.reset();
     cc_.reset();
     dock_.reset();
@@ -539,6 +541,12 @@ void App::ApplyModules() {
         else launcher_.reset();
     } else if (!cfg_.modLauncher && launcher_) {
         launcher_.reset();
+    }
+    if (cfg_.switcher && !switcher_) {
+        switcher_ = std::make_unique<AppSwitcher>();
+        if (!switcher_->Create()) switcher_.reset();
+    } else if (!cfg_.switcher && switcher_) {
+        switcher_.reset();
     }
     if (cfg_.modNotifications && !banner_) {
         banner_ = std::make_unique<Banner>();
@@ -1217,6 +1225,50 @@ void App::SelfTestStep() {
             t.Check(hid && back && tray::Items().empty(), L"tray: icons hide, come back and go away when their app says");
             t.Check(!taskbar::IsTaskbarWindow(nullptr) && taskbar::ExplorerTray() != hwnd_, L"tray: MacClone never mistakes itself for the taskbar");
         }
+        // 24. App switcher: the keys Alt+Tab sends, and where the choice lands.
+        {
+            using switcher::Action;
+            bool on = false;
+            std::vector<Action> got;
+            const struct {
+                DWORD vk;
+                bool down, alt, shift;
+            } keys[] = {{VK_TAB, true, false, false},  // Tab alone: not ours
+                        {VK_TAB, true, true, false},   // Alt+Tab: starts, next
+                        {VK_TAB, false, true, false},  // its key-up is swallowed
+                        {VK_TAB, true, true, true},    // Shift+Tab: back
+                        {VK_RIGHT, true, true, false}, // arrows move too
+                        {'A', true, true, false},      // other keys pass
+                        {VK_LMENU, false, false, false}, // Alt up: commit
+                        {VK_LMENU, false, false, false}, // and then nothing
+                        {VK_TAB, true, true, false}, {VK_ESCAPE, true, true, false}, {VK_ESCAPE, false, true, false}};
+            for (const auto& k : keys) got.push_back(switcher::KeyAction(on, k.vk, k.down, k.alt, k.shift, false));
+            const std::vector<Action> want = {Action::Pass, Action::Next, Action::Swallow, Action::Back, Action::Next, Action::Pass,
+                                              Action::Commit, Action::Pass, Action::Next, Action::Cancel, Action::Pass};
+            bool ctrlOn = false;
+            const bool ctrl = switcher::KeyAction(ctrlOn, VK_TAB, true, true, false, true) == Action::Pass;
+            t.Check(got == want && !on && ctrl, L"App switcher: Alt+Tab, Shift+Tab, arrows, Esc and letting go of Alt");
+            AppSwitcher sw;
+            if (sw.Create()) {
+                HWND fake[3] = {reinterpret_cast<HWND>(0x10), reinterpret_cast<HWND>(0x20), reinterpret_cast<HWND>(0x30)};
+                std::vector<AppSwitcher::Entry> es;
+                for (int i = 0; i < 3; ++i) es.push_back(AppSwitcher::Entry{fake[i], L"", L"App " + std::to_wstring(i)});
+                sw.StartForTest(es);
+                const bool quick = sw.CommitForTest() == fake[1]; // a quick tap goes back to the last app
+                sw.StartForTest(es);
+                sw.StepForTest(false);
+                const int afterNext = sw.SelectedForTest();
+                sw.StepForTest(false);
+                const int wrapped = sw.SelectedForTest();
+                sw.StepForTest(true);
+                const HWND chosen = sw.CommitForTest();
+                sw.StartForTest(es, true);
+                const int backStart = sw.SelectedForTest();
+                sw.CommitForTest();
+                t.Check(quick && afterNext == 2 && wrapped == 0 && chosen == fake[2] && backStart == 2,
+                        L"App switcher: starts on the last app, wraps around, picks the right one");
+            }
+        }
         // 23. Mission Control: the grid fits every window without overlaps or stretching, and a
         //     click picks the window it was on.
         {
@@ -1843,6 +1895,7 @@ void App::CheckFullscreen() {
     const bool changed = fs != fullscreen_ || game != game_;
     fullscreen_ = fs;
     game_ = game;
+    switcher::SetBlocked(game);
     // By default the dock and menu bar stay on top of full-screen apps, like the Windows taskbar.
     const bool hide = fs && (cfg_.hideInFullscreen || (cfg_.hideInGames && game));
     if (bar_) bar_->SetSuppressed(hide);
@@ -2583,6 +2636,15 @@ void App::SnapshotStep() {
             if (!mission_->Create()) mission_.reset();
         }
         if (mission_) mission_->OpenForTest(wins);
+    }
+    if (st == L"switcher" && switcher_) {
+        std::vector<AppSwitcher::Entry> es;
+        const wchar_t* exe[5] = {L"C:\\windows\\explorer.exe", L"C:\\windows\\system32\\notepad.exe", L"C:\\windows\\regedit.exe",
+                                 L"C:\\windows\\system32\\winecfg.exe", L"C:\\windows\\system32\\taskmgr.exe"};
+        const wchar_t* names[5] = {L"Files", L"Notepad", L"Registry Editor", L"Settings", L"Task Manager"};
+        for (int i = 0; i < 5; ++i) es.push_back(AppSwitcher::Entry{nullptr, mc::ToLower(exe[i]), names[i]});
+        switcher_->StartForTest(es);
+        switcher_->ShowNowForTest();
     }
     if (st == L"logomenu" && bar_) click(bar_.get(), 20, MenuBarHeight() / bar_->Scale() / 2);
     if ((st == L"spotlight-settings" || st == L"spotlight-convert") && launcher_) {

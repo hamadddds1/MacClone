@@ -210,6 +210,7 @@ void Config::Load() {
     missionHotkey = Clampi(ReadInt(path, L"Mission", L"Hotkey", 1), 0, 3);
     calculator = ReadBool(path, L"Launcher", L"Calculator", true);
     spotlightFiles = ReadBool(path, L"Launcher", L"Files", true);
+    switcher = ReadBool(path, L"Switcher", L"On", true);
 
     winAnim = ReadBool(path, L"WindowAnimation", L"Enabled", false);
     winAnimWarned = ReadBool(path, L"WindowAnimation", L"Warned", false);
@@ -335,6 +336,7 @@ bool Config::Save() const {
     WriteInt(ini, L"Mission", L"Hotkey", missionHotkey);
     WriteBool(ini, L"Launcher", L"Calculator", calculator);
     WriteBool(ini, L"Launcher", L"Files", spotlightFiles);
+    WriteBool(ini, L"Switcher", L"On", switcher);
 
     WriteBool(ini, L"WindowAnimation", L"Enabled", winAnim);
     WriteBool(ini, L"WindowAnimation", L"Warned", winAnimWarned);

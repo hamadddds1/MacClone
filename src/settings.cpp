@@ -1076,6 +1076,10 @@ void SettingsWindow::PageLauncher(ID2D1DeviceContext* dc) {
               mc::T(L"Desktop, Downloads, Documents, Pictures, Videos, Music dan file terbaru",
                     L"Desktop, Downloads, Documents, Pictures, Videos, Music and recent files"),
               c.spotlightFiles);
+    Heading(dc, mc::T(L"Pindah app", L"Switching apps"));
+    ToggleRow(dc, kIdW + 25, mc::T(L"Alt+Tab ala Mac", L"Mac-style Alt+Tab"),
+              mc::T(L"Ikon app besar berjajar; di game tetap Alt+Tab Windows", L"Big app icons in a row; games keep Windows' own"),
+              c.switcher);
     if (ButtonRow(dc, kIdW + 30, mc::T(L"App baru belum muncul?", L"New app missing?"), mc::T(L"Muat ulang daftar", L"Reload list")))
         App::Get().ReindexApps();
 }
